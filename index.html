@@ -185,6 +185,7 @@ mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden}
 .opt>span:not(.lt),.opt>div{min-width:0;flex:1 1 auto}
 main img{max-width:100%;height:auto}
 html,body{overflow-x:clip}
+.nbadge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;font-weight:700;margin-left:3px}
 @media(max-width:700px){.opts{grid-template-columns:minmax(0,1fr)}.tf,.tf tbody{display:block}.tf tr{display:grid;grid-template-columns:30px minmax(0,1fr);border-top:1px solid var(--line)}.tf td{border-top:0!important}.tf td.st{width:auto}.tf td:nth-child(3){grid-column:2;white-space:normal!important;padding-top:0}}
 @media(max-width:700px){
   .top{gap:6px 10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top))}
@@ -384,6 +385,7 @@ function ask(msg, ok='Đồng ý', cancel='Hủy'){
 /* ===================== Điều hướng ===================== */
 const ROUTES = {
   'luyen-tap': { label:'Luyện tập', fn:()=>vSetup() },
+  'kiem-tra': { label:'Bài kiểm tra', fn:()=>vExams(), github:true },
   'lich-su': { label:'Lịch sử làm bài', fn:()=>vHistory() },
   'diem-yeu': { label:'Điểm yếu của tôi', fn:()=>vStats(S.uid, true) },
   'lop-hoc': { label:'Lớp học', fn:()=>vTeacher(), teacher:true },
@@ -397,6 +399,7 @@ function routeOk(k){
   if (MODE==='workshop') return k==='ai-cau-hoi';
   if (MODE==='github' && k==='ai-cau-hoi') return false;
   if (ROUTES[k].full && !(S.isTeacher && S.isFull && MODE==='github')) return false;
+  if (ROUTES[k].github && MODE!=='github') return false;
   return !ROUTES[k].teacher || S.isTeacher;
 }
 // Quyền giáo viên bộ môn
@@ -404,7 +407,7 @@ function canEditSubj(sj){ if (MODE!=='github') return S.isTeacher; if (!S.isTeac
 function subjListText(a){ return (a||[]).map(s=>SUBJECTS[s]?SUBJECTS[s].name:s).join(', '); }
 function renderNav(){
   const keys = Object.keys(ROUTES).filter(routeOk);
-  let h=''; keys.forEach((k,i)=>{ if (ROUTES[k].teacher && (i===0 || !ROUTES[keys[i-1]].teacher)) h+='<span class="sep"></span>'; h+=`<button data-r="${k}" class="${S.view===k?'on':''}">${ROUTES[k].label}</button>`; });
+  let h=''; keys.forEach((k,i)=>{ if (ROUTES[k].teacher && (i===0 || !ROUTES[keys[i-1]].teacher)) h+='<span class="sep"></span>'; h+=`<button data-r="${k}" class="${S.view===k?'on':''}">${ROUTES[k].label}${k==='kiem-tra'&&S.examPending?` <span class="nbadge">${S.examPending}</span>`:''}</button>`; });
   h = `<select id="subjSel" title="Môn học" style="width:auto;font-weight:600;border-color:var(--acc);margin-right:6px">${Object.entries(SUBJECTS).map(([k,v])=>`<option value="${k}" ${S.subj===k?'selected':''}>${v.name}</option>`).join('')}</select>` + h;
   $('#nav').innerHTML = h;
   $$('#nav [data-r]').forEach(b=>b.onclick=()=>go(b.dataset.r));
@@ -537,6 +540,7 @@ async function initGithub(){
     }
     await loadCommon();
     S.ready=true;
+    examCheckPending(true);
     const start=location.hash.slice(1);
     await go(routeOk(start) ? start : (S.isTeacher ? 'lop-hoc' : 'luyen-tap'), true);
   });
@@ -627,6 +631,9 @@ const SRC_KW_LEAD=SRC_KW+'|(?:19|20)\\d\\d|KNTT|CTST|\\bCD\\s*\\d*\\b|\\bNK\\b|S
 const SRC_LEAD=new RegExp(`^\\s*(?:Câu\\s*\\d+\\s*[.:]?\\s*)?[\\(\\[]([^()\\[\\]\\n$]{0,160}?(?:${SRC_KW_LEAD})[^()\\[\\]\\n$]{0,160}?)[\\)\\]]\\s*[.:\\-–]?\\s*`,'i');
 const SRC_TAIL=new RegExp(`\\s*${SRC_TAG}\\s*[.]?\\s*$`,'i');
 function stripSrc(s){ if(!s) return s; let t=String(s), prev; do{ prev=t; t=t.replace(SRC_LEAD,''); t=t.replace(SRC_TAIL,''); }while(t!==prev); return t.trim(); }
+// Câu "toán thực tế": giáo viên/AI đánh dấu q.tt; câu chưa đánh dấu thì đoán theo từ khóa bối cảnh
+const TT_RE=/(\bmét\b|\bkm\b|\bcm\b|\bm\^?[23]\b|lít|\bkg\b|\btấn\b|đồng|triệu|nghìn|giá bán|giá tiền|lãi suất|công ty|nhà máy|xí nghiệp|sản xuất|sản phẩm|doanh thu|lợi nhuận|chi phí|cửa hàng|bán được|người ta|ô tô|xe máy|vận tốc|quãng đường|máy bay|tàu|bể nước|bể chứa|thùng|bồn|bình chứa|chiếc|cây cầu|con đê|tòa nhà|ngôi nhà|mái|vườn|khu đất|mảnh đất|thửa ruộng|kênh|đường ống|nhiệt độ|dân số|vi khuẩn|thuốc|bệnh nhân|học sinh|lớp học|trường|thí nghiệm|kĩ sư|kỹ sư|thiết kế|xây dựng|camera|drone|flycam|vệ tinh|ra-đa|radar|khinh khí cầu|bóng đèn|robot|thành phố|giờ\b|phút\b)/i;
+function isTT(q){ if (q.tt===true) return true; if (q.tt===false) return false; return TT_RE.test(String(q.stem||'')+' '+String(q.passage||'')); }
 function cleanQ(q){
   const o = { type:q.type, grade:+q.grade, topic:q.topic, level:q.level||'TH', stem:stripSrc(String(q.stem||'').trim()), solution:String(q.solution||'').trim(), src:q.src||'manual' };
   if (q.type==='mcq'){ o.options=(q.options||[]).slice(0,4).map(s=>String(s??'').trim()); o.answer=+q.answer; }
@@ -636,6 +643,7 @@ function cleanQ(q){
   if (q.solImg) o.solImg=q.solImg;
   o.subject = SUBJECTS[q.subject] ? q.subject : topicSubject(q.topic);
   o.kho = q.kho==='chuan' ? 'chuan' : 'on';
+  if (q.tt===true || q.tt===false) o.tt=q.tt;
   if (q.passage && String(q.passage).trim()){ o.passage=String(q.passage).trim(); o.gid = q.gid || ('p'+hashStr(normPassage(o.passage))); if (q.gi!==undefined) o.gi=+q.gi||0; }
   if (q.createdAt) o.createdAt=q.createdAt;
   return o;
@@ -725,6 +733,7 @@ async function vSetup(){
   const counts = st.preset==='tuychon' ? st.counts : p;
   app.innerHTML = `
   <div class="hero"><div style="position:relative;z-index:1"><h1>Luyện tập ${esc(SUB.name)} cùng V2P</h1><p>Chọn chủ đề và dạng câu — mỗi lần bấm <span class="hl">Bắt đầu</span> là một bộ đề mới, chấm điểm và có lời giải chi tiết. Đổi môn ở ô chọn môn trên thanh menu.</p></div></div>
+  ${S.subj==='anh'?'':ttCardHtml(bank, st.grade)}
   ${bpSetupHtml()}${bpForSubj().length?'<h2 style="margin:18px 0 10px">Hoặc tự chọn chủ đề ôn tập</h2>':''}
   <div class="card">
     <div class="row between"><h2 style="margin:0">1. Khối lớp</h2>
@@ -753,6 +762,8 @@ async function vSetup(){
       <label class="f">Nguồn câu hỏi</label>
       <div class="seg" id="srcSeg">${Object.entries(SRC_OPTS).map(([k,v])=>`<button data-src="${k}" class="${st.src===k?'on':''}">${v}</button>`).join('')}</div>
       <p class="hint">Kho đề chuẩn: ${nChuan} câu do thầy/cô chọn lọc để luyện đề thi. Kho ôn tập: ${bankAll.length-nChuan} câu ôn kiến thức.</p>
+      ${S.subj==='anh'?'':`<label class="f">Toán thực tế</label>
+      <div class="seg" id="ttSeg">${[['','Không lọc'],['short','TLN chỉ lấy câu thực tế'],['all','Mọi phần chỉ câu thực tế']].map(([k,v])=>`<button data-tt="${k}" class="${(st.tt||'')===k?'on':''}">${v}</button>`).join('')}</div>`}
     </div>
     <div class="card">
       <h2>4. Mức độ cho từng phần</h2>
@@ -769,6 +780,8 @@ async function vSetup(){
   $$('#gradeSeg button').forEach(b=>b.onclick=()=>{ st.grade=+b.dataset.g; st.topics=[]; persistSetup(); vSetup(); });
   $$('#presetSeg button').forEach(b=>b.onclick=()=>{ st.preset=b.dataset.p; persistSetup(); vSetup(); });
   $$('#srcSeg button').forEach(b=>b.onclick=()=>{ st.src=b.dataset.src; persistSetup(); vSetup(); });
+  $$('#ttSeg button').forEach(b=>b.onclick=()=>{ st.tt=b.dataset.tt; persistSetup(); $$('#ttSeg button').forEach(x=>x.classList.toggle('on',x===b)); updAvail(); });
+  if ($('#ttGo')) $('#ttGo').onclick=()=>{ const n=+$('#ttN').value||6; const pl=bank.filter(q=>q.type==='short'&&isTT(q)); const items=sortByLevel(pick(pl, n, S.setup.adaptive)).map(mkItem); if(!items.length){ toast('Chưa có câu trả lời ngắn toán thực tế ở lớp này'); return; } startQuiz({ grade:st.grade, subject:S.subj, src:st.src, topics:[...new Set(items.map(x=>x.q.topic))], name:`${SUB.name} ${st.grade} – Trả lời ngắn toán thực tế`, minutes: Math.round(n*7.5) }, items); };
   const syncTopics=()=>{ st.topics=$$('#topicList input:checked').map(i=>i.value); $$('#topicList .topic').forEach(l=>l.classList.toggle('on', l.querySelector('input').checked)); persistSetup(); updAvail(); };
   $$('#topicList input').forEach(i=>i.onchange=syncTopics);
   $('#selAll').onclick=()=>{ $$('#topicList input:not(:disabled)').forEach(i=>i.checked=true); syncTopics(); };
@@ -800,7 +813,7 @@ async function vSetup(){
   function baseWant(){ return st.preset==='tuychon' ? {...st.counts, min:st.minutes} : {mcq:p.mcq,tf:p.tf,short:p.short,min:p.min}; }
   function want(){ const w=baseWant(); if (st.lvMode==='so'){ for (const t of ['mcq','tf','short']) w[t]= typesOn().includes(t) ? LVK.reduce((s,k)=>s+(+((st.lvCnt[t]||{})[k])||0),0) : 0; } return w; }
   function lvSpec(){ return st.lvMode==='so' ? {mode:'so', cnt:st.lvCnt} : {mode:'chon', lv:st.lv}; }
-  function pool(){ return bank.filter(q=>st.topics.includes(q.topic)); }
+  function pool(){ return bank.filter(q=>st.topics.includes(q.topic) && (!st.tt || S.subj==='anh' || (st.tt==='short'&&q.type!=='short') || isTT(q))); }
   function updAvail(){
     renderLv();
     const w=want(), pl=pool(); const have={mcq:0,tf:0,short:0}; pl.forEach(q=>{ if (st.lvMode==='so' || !(st.lv[q.type]||[]).length || st.lv[q.type].includes(q.level)) have[q.type]++; });
@@ -817,6 +830,12 @@ async function vSetup(){
     if (!items.length){ toast('Không có câu hỏi phù hợp. Hãy chọn thêm chủ đề hoặc mức độ.'); return; }
     startQuiz({ grade:st.grade, subject:S.subj, src:st.src, topics:[...st.topics], name: `${SUB.name} ${st.grade} – ${st.preset==='tuychon'?'Đề tùy chọn':PR[st.preset].name}`, minutes:w.min }, items);
   };
+}
+function ttCardHtml(bank, grade){
+  const n=bank.filter(q=>q.type==='short'&&isTT(q)).length;
+  return `<div class="card mb" style="border-color:#f2d9a8;background:#fffaf0"><div class="row between" style="gap:10px">
+    <div><h2 style="margin:0">🏗 Luyện riêng Trả lời ngắn – Toán thực tế</h2><div class="small muted">Phần III đề thi THPT chủ yếu là bài toán thực tế. Lớp ${grade} đang có <b>${n}</b> câu dạng này (mọi chủ đề).</div></div>
+    <div class="row" style="gap:6px"><select id="ttN" style="width:auto">${[4,6,8,10].map(k=>`<option value="${k}" ${k===6?'selected':''}>${k} câu</option>`).join('')}</select><button class="btn acc" id="ttGo" ${n?'':'disabled'}>Bắt đầu</button></div></div></div>`;
 }
 function persistSetup(){ try{ localStorage.setItem('onthi-setup', JSON.stringify(S.setup)); }catch(e){} }
 
@@ -952,11 +971,17 @@ function gradeItem(q,a){
 function snapQ(q){ const o={id:q.id,type:q.type,topic:q.topic,level:q.level,stem:q.stem,solution:q.solution,answer:q.answer}; if(q.options)o.options=q.options; if(q.statements)o.statements=q.statements; if(q.img||q.hasImg)o.hasImg=true; if(q.solImg||q.hasSolImg)o.hasSolImg=true; o.subject=qSubject(q); if(q.passage){ o.passage=q.passage; o.gid=q.gid; } return o; }
 async function submitQuiz(){
   const Q=S.quiz; if (!Q || Q.done) return; Q.done=true; stopTimer();
+  if (Q.cfg.exam){
+    const ov=document.createElement('div'); ov.style.cssText='position:fixed;inset:0;background:rgba(20,20,40,.35);display:grid;place-items:center;z-index:9999'; ov.innerHTML='<div style="background:#fff;border-radius:14px;padding:22px 28px;font-weight:600"><span class="spin"></span> Đang nộp bài…</div>'; document.body.appendChild(ov);
+    try{ await examBeforeGrade(Q); ov.remove(); }
+    catch(e){ ov.remove(); Q.done=false; toast('Chưa nộp được bài: '+errMsg(e)+' — kiểm tra mạng rồi bấm Nộp bài lại.', 7000); return; }
+  }
   let pts=0, mx=0; const parts={mcq:[0,0],tf:[0,0],short:[0,0]};
   const items = Q.items.map((it,i)=>{ const a=Q.ans[i]===undefined?null:Q.ans[i]; const g=gradeItem(it.q,a); pts+=g.p; mx+=g.mx; parts[it.q.type][0]+=g.p; parts[it.q.type][1]+=g.mx;
     return { q:it.q.id, t:it.q.type, tp:it.q.topic, lv:it.q.level, a, f:r4(g.f), p:g.p, mx:g.mx, perm:it.perm, s:snapQ(it.q) }; });
   Object.keys(parts).forEach(k=>parts[k]=[r2(parts[k][0]),r2(parts[k][1])]);
-  const att = { at:Date.now(), grade:Q.cfg.grade, subject:Q.cfg.subject||S.subj, kho:Q.cfg.src||'all', topics:Q.cfg.topics, name:Q.cfg.name, minutes:Q.cfg.minutes||0, dur:Math.round((Date.now()-Q.start)/1000), pts:r2(pts), max:r2(mx), score10: mx? r2(pts/mx*10) : 0, parts, items };
+  const att = { at:Q.examSubmittedAt||Date.now(), grade:Q.cfg.grade, subject:Q.cfg.subject||S.subj, kho:Q.cfg.src||'all', topics:Q.cfg.topics, name:Q.cfg.name, minutes:Q.cfg.minutes||0, dur:Math.round((Date.now()-Q.start)/1000), pts:r2(pts), max:r2(mx), score10: mx? r2(pts/mx*10) : 0, parts, items };
+  if (Q.cfg.exam){ att.examId=Q.cfg.exam; const em=Q.cfg.examMeta; if (em.showAns==='due') att.hideUntil=em.dueAt; att.examLate = att.at>em.dueAt; }
   vResult(att, false);
   if (!S.uid){ toast('Không lưu được điểm: bạn chưa đăng nhập.'); return; }
   try {
@@ -964,6 +989,7 @@ async function submitQuiz(){
     const attStore = {...att, items: att.items.map(x=>({...x}))};
     await withRetry(()=>S.db.doc(`students/${S.uid}/attempts/${aid}`).set(attStore));
     await saveMe(d=>mergeStats(d, att));
+    if (Q.cfg.exam) await examAfterGrade(Q, att);
     const el=$('#saveState'); if (el) el.innerHTML='<span class="chip good">✓ Đã lưu kết quả</span>';
   } catch(e){ const el=$('#saveState'); if (el) el.innerHTML=`<span class="chip bad">Chưa lưu được: ${esc(errMsg(e))}</span>`; }
 }
@@ -979,9 +1005,235 @@ function mergeStats(d, att){
   if (att.subject){ d.bySubj=d.bySubj||{}; const b=d.bySubj[att.subject]||(d.bySubj[att.subject]={n:0,sum10:0}); b.n++; b.sum10=r2(b.sum10+att.score10); }
 }
 
+/* ===================== BÀI KIỂM TRA (giao bài – hạn nộp – chấm điểm) ===================== */
+const EXAM_KIND = { tx:'Kiểm tra thường xuyên', gk:'Giữa kỳ', ck:'Cuối kỳ', khac:'Khác' };
+const EX = { list:[], subs:{}, students:null };
+function normCls(s){ return String(s||'').toLowerCase().replace(/\s+/g,''); }
+function examForMe(e){ if (!e.classes || !e.classes.length) return true; const c=normCls(S.me&&S.me.className); return e.classes.some(x=>normCls(x)===c); }
+function fmtDT(ms){ if(!ms) return '—'; const d=new Date(ms); return d.toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',year:'numeric'}); }
+function toLocalInput(ms){ const d=new Date(ms); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,16); }
+function tsMs(v){ return v && v.toMillis ? v.toMillis() : (+v||0); }
+function examStatus(e, sub, now=Date.now()){
+  if (sub && sub.submittedAt){ const t=tsMs(sub.submittedAt); const late=t>e.dueAt; return {k: late?'late':'ontime', label: late?'Nộp trễ hạn':'Đã nộp đúng hạn', cls: late?'warn':'good', t}; }
+  if (now < e.openAt) return {k:'soon', label:'Chưa mở', cls:''};
+  if (now <= e.dueAt) return {k:'open', label:'Chưa làm', cls:'pri'};
+  if (e.allowLate) return {k:'overdue', label:'Quá hạn – vẫn nộp được (tính trễ)', cls:'bad'};
+  return {k:'closed', label:'Đã đóng – không nộp', cls:'bad'};
+}
+function timeLeft(ms){ const d=ms-Date.now(); if (d<=0) return 'đã hết hạn'; const h=Math.floor(d/3600000), m=Math.floor(d%3600000/60000); return h>=48?`còn ${Math.floor(h/24)} ngày`:h?`còn ${h} giờ ${m} phút`:`còn ${m} phút`; }
+async function loadExams(){
+  const s=await withRetry(()=>S.db.collection('exams').get());
+  EX.list=s.docs.map(d=>({...d.data(), id:d.id})).sort((a,b)=>(b.openAt||0)-(a.openAt||0));
+  EX.subs={};
+  if (!S.isTeacher && S.uid){ const ss=await withRetry(()=>S.db.collection('examsub').where('uid','==',S.uid).get()); ss.docs.forEach(d=>{ const x=d.data(); EX.subs[x.examId]=x; }); }
+}
+async function examCheckPending(notify){
+  if (MODE!=='github' || S.isTeacher || !S.uid) return;
+  try{ await loadExams(); }catch(e){ return; }
+  const pend=EX.list.filter(e=>examForMe(e)).filter(e=>{ const st=examStatus(e, EX.subs[e.id]); return st.k==='open'||st.k==='overdue'; });
+  S.examPending=pend.length; renderNav();
+  try{ if (navigator.setAppBadge){ if (pend.length) navigator.setAppBadge(pend.length); else navigator.clearAppBadge(); } }catch(e){}
+  if (notify && pend.length){
+    const soon=pend.filter(e=>e.dueAt-Date.now()<24*3600000 && e.dueAt>Date.now()).length, over=pend.filter(e=>Date.now()>e.dueAt).length;
+    toast(`📢 Em có ${pend.length} bài kiểm tra cần làm${soon?` (${soon} bài sắp hết hạn)`:''}${over?` · ${over} bài đã quá hạn`:''}. Xem ở mục "Bài kiểm tra".`, 6000);
+  }
+}
+async function vExams(){
+  const app=$('#app');
+  app.innerHTML=`<h1>Bài kiểm tra</h1><p class="sub">${S.isTeacher?'Giao bài kiểm tra (thường xuyên, giữa kỳ, cuối kỳ…) có hạn nộp — hệ thống tự chấm và theo dõi đúng hạn / trễ hạn.':'Các bài kiểm tra thầy/cô giao cho lớp em. Mỗi bài làm một lần, tự chấm điểm ngay khi nộp.'}</p><div id="exBox"><div class="empty"><span class="spin"></span> Đang tải…</div></div>`;
+  try{ await loadExams(); }catch(e){ $('#exBox').innerHTML=`<div class="banner">${esc(errMsg(e))}</div>`; return; }
+  if (S.view!=='kiem-tra') return;
+  if (S.isTeacher) return renderExamsTeacher();
+  const mine=EX.list.filter(examForMe);
+  const rows=mine.map(e=>({e, st:examStatus(e, EX.subs[e.id])}));
+  const order={open:0, overdue:1, soon:2, ontime:3, late:3, closed:4};
+  rows.sort((a,b)=>order[a.st.k]-order[b.st.k] || a.e.dueAt-b.e.dueAt);
+  S.examPending=rows.filter(r=>r.st.k==='open'||r.st.k==='overdue').length; renderNav();
+  $('#exBox').innerHTML = rows.length ? rows.map(({e,st})=>{ const sub=EX.subs[e.id];
+    return `<div class="card mb"><div class="row between" style="gap:10px;align-items:flex-start">
+      <div><div class="row" style="gap:6px"><b style="font-size:16px">${esc(e.title)}</b><span class="chip">${esc(EXAM_KIND[e.kind]||'')}</span><span class="chip">${esc((SUBJECTS[e.subject]||{}).name||'')} ${e.grade||''}</span></div>
+        <div class="small muted mt">${e.n||0} câu · ${e.minutes?e.minutes+' phút':'không giới hạn thời gian'} · Mở ${fmtDT(e.openAt)} · <b>Hạn nộp ${fmtDT(e.dueAt)}</b>${st.k==='open'?` (${timeLeft(e.dueAt)})`:''}</div>
+        <div class="mt"><span class="chip ${st.cls}">${st.label}</span>${sub&&sub.score10!==undefined?` <span class="chip pri">Điểm: ${fmt10(sub.score10)}</span>`:''}${sub&&sub.submittedAt?` <span class="small muted">nộp lúc ${fmtDT(tsMs(sub.submittedAt))}</span>`:''}</div></div>
+      <div>${st.k==='open'||st.k==='overdue'?`<button class="btn ${st.k==='open'?'acc':''}" data-exgo="${e.id}">${st.k==='open'?'Làm bài':'Làm bài (trễ hạn)'}</button>`:''}${sub?`<button class="btn ghost sm" data-exview="${e.id}">Xem bài làm</button>`:''}</div></div></div>`; }).join('')
+    : '<div class="card empty">Hiện chưa có bài kiểm tra nào được giao cho lớp em.</div>';
+  $$('[data-exgo]').forEach(b=>b.onclick=()=>startExam(EX.list.find(x=>x.id===b.dataset.exgo)));
+  $$('[data-exview]').forEach(b=>b.onclick=()=>viewMyExam(EX.list.find(x=>x.id===b.dataset.exview)));
+}
+async function startExam(e){
+  if (!e) return;
+  const late=Date.now()>e.dueAt;
+  if (!await ask(`<b>${esc(e.title)}</b><br>${e.n} câu · ${e.minutes?e.minutes+' phút':'không giới hạn thời gian'}.<br><br>Mỗi bài chỉ được <b>nộp một lần</b>.${e.minutes?' Đồng hồ bắt đầu chạy khi em bấm Bắt đầu và vẫn chạy nếu em thoát ra.':''}${late?'<br><br><b style="color:var(--bad)">Bài đã quá hạn — bài nộp sẽ được ghi là nộp trễ.</b>':''}`,'Bắt đầu làm bài','Để sau')) return;
+  let qd; try{ qd=await withRetry(()=>S.db.doc('examq/'+e.id).get()); }catch(err){ toast(errMsg(err)); return; }
+  if (!qd.exists){ toast('Không tải được đề'); return; }
+  const qs=(qd.data().items||[]).map(q=>({...q, grade:q.grade||e.grade}));
+  const items=qs.map(q=>({ q, perm: q.type==='mcq' ? shuffle([0,1,2,3]) : null }));
+  const key='v2p-exstart-'+e.id+'-'+S.uid; let st0=Date.now(); try{ const v=+localStorage.getItem(key); if (v) st0=v; else localStorage.setItem(key, st0); }catch(_){}
+  let minutes=e.minutes||0; if (minutes){ const left=minutes*60000-(Date.now()-st0); if (left<=5000){ toast('Đã hết thời gian làm bài — bài được nộp với các câu đã làm.'); } minutes=Math.max(0.1, left/60000); }
+  startQuiz({ grade:e.grade, subject:e.subject, topics:[...new Set(qs.map(q=>q.topic))], name:e.title, minutes, exam:e.id, examMeta:e }, items);
+  if (S.quiz) S.quiz.start=st0;
+}
+async function examBeforeGrade(Q){
+  const e=Q.cfg.examMeta, sid=e.id+'_'+S.uid;
+  const answers={}; Q.items.forEach((it,i)=>{ const a=Q.ans[i]; if (a!==undefined && a!==null) answers[i]=a; });
+  await withRetry(()=>S.db.doc('examsub/'+sid).set({ examId:e.id, uid:S.uid, name:(S.me&&S.me.name)||'', className:(S.me&&S.me.className)||'', answers, startedAt:Q.start, submittedAt: firebase.firestore.FieldValue.serverTimestamp() }));
+  const k=await withRetry(()=>S.db.doc('examkey/'+e.id).get());
+  const keys=(k.data()||{}).keys||[];
+  Q.items.forEach((it,i)=>{ const kk=keys[i]||{}; it.q.answer=kk.answer; it.q.solution=kk.solution||''; });
+  const sd=await withRetry(()=>S.db.doc('examsub/'+sid).get()); Q.examSubmittedAt=tsMs((sd.data()||{}).submittedAt)||Date.now();
+}
+async function examAfterGrade(Q, att){
+  const e=Q.cfg.examMeta;
+  try{ await withRetry(()=>S.db.doc('examsub/'+e.id+'_'+S.uid).update({ score10:att.score10, pts:att.pts, max:att.max })); }catch(err){}
+  try{ localStorage.removeItem('v2p-exstart-'+e.id+'-'+S.uid); }catch(_){}
+  examCheckPending(false);
+}
+async function viewMyExam(e){
+  const r=await examBuildAttempt(e, S.uid);
+  if (!r){ toast('Không tải được bài làm'); return; }
+  vResult(r, true, ()=>go('kiem-tra',true));
+}
+async function examBuildAttempt(e, uid){
+  const [qd,kd,sd]=await Promise.all([S.db.doc('examq/'+e.id).get(), S.db.doc('examkey/'+e.id).get(), S.db.doc('examsub/'+e.id+'_'+uid).get()]);
+  if (!qd.exists || !sd.exists) return null;
+  const qs=qd.data().items||[], keys=(kd.data()||{}).keys||[], sub=sd.data();
+  let pts=0, mx=0; const parts={mcq:[0,0],tf:[0,0],short:[0,0]};
+  const items=qs.map((q0,i)=>{ const q={...q0, answer:(keys[i]||{}).answer, solution:(keys[i]||{}).solution||''}; const a=(sub.answers||{})[i]; const g=gradeItem(q, a===undefined?null:a); pts+=g.p; mx+=g.mx; parts[q.type][0]+=g.p; parts[q.type][1]+=g.mx;
+    return { q:q.id, t:q.type, tp:q.topic, lv:q.level, a:a===undefined?null:a, f:r4(g.f), p:g.p, mx:g.mx, perm:null, s:snapQ(q) }; });
+  Object.keys(parts).forEach(k=>parts[k]=[r2(parts[k][0]),r2(parts[k][1])]);
+  const t=tsMs(sub.submittedAt);
+  return { at:t, grade:e.grade, subject:e.subject, name:e.title, minutes:e.minutes||0, dur:Math.max(0,Math.round((t-(sub.startedAt||t))/1000)), pts:r2(pts), max:r2(mx), score10: mx?r2(pts/mx*10):0, parts, items, hideUntil: e.showAns==='due' && !S.isTeacher ? e.dueAt : 0, examLate: t>e.dueAt };
+}
+/* ---- Giáo viên ---- */
+async function examStudents(){
+  if (EX.students) return EX.students;
+  const s=await withRetry(()=>S.db.collection('students').get());
+  EX.students=s.docs.map(d=>({...d.data(), id:d.id})).filter(x=>x.role!=='teacher' && (x.status||'active')==='active');
+  return EX.students;
+}
+async function renderExamsTeacher(){
+  const box=$('#exBox');
+  let studs=[]; try{ studs=await examStudents(); }catch(e){}
+  const nTarget=e=>studs.filter(s=>!e.classes||!e.classes.length||e.classes.some(c=>normCls(c)===normCls(s.className))).length;
+  box.innerHTML=`<div class="row mb"><button class="btn acc" id="exNew">+ Tạo bài kiểm tra</button><span class="small muted">Có thể tạo từ: câu hỏi thầy/cô soạn (dán JSON từ Xưởng), cấu trúc đề, hoặc các câu chọn trong Ngân hàng câu hỏi (nút "📝 Tạo bài kiểm tra").</span></div>
+  ${EX.list.length?EX.list.map(e=>{ const now=Date.now(); const stt= now<e.openAt?'<span class="chip">Chưa mở</span>': now<=e.dueAt?'<span class="chip pri">Đang mở</span>':'<span class="chip bad">Đã hết hạn</span>';
+    return `<div class="card mb"><div class="row between" style="gap:10px;align-items:flex-start"><div>
+      <div class="row" style="gap:6px"><b style="font-size:16px">${esc(e.title)}</b><span class="chip">${esc(EXAM_KIND[e.kind]||'')}</span><span class="chip">${esc((SUBJECTS[e.subject]||{}).name||'')} ${e.grade||''}</span>${stt}</div>
+      <div class="small muted mt">${e.n} câu · ${e.minutes?e.minutes+' phút':'không giới hạn'} · Lớp: ${e.classes&&e.classes.length?esc(e.classes.join(', ')):'tất cả'} · Mở ${fmtDT(e.openAt)} → hạn ${fmtDT(e.dueAt)} · ${e.allowLate?'cho nộp trễ':'không nhận bài trễ'} · đáp án: ${e.showAns==='due'?'hiện sau hạn nộp':'hiện ngay khi nộp'}</div>
+      <div class="small mt">Giao cho ${nTarget(e)} học sinh</div></div>
+      <div class="row" style="gap:6px"><button class="btn sm" data-exres="${e.id}">Kết quả</button><button class="btn ghost sm" data-exedit="${e.id}">Sửa</button><button class="btn danger sm" data-exdel="${e.id}">Xóa</button></div></div></div>`; }).join('')
+  :'<div class="card empty">Chưa có bài kiểm tra nào.</div>'}`;
+  $('#exNew').onclick=()=>examEditor(null,{});
+  $$('[data-exedit]').forEach(b=>b.onclick=()=>examEditor(EX.list.find(x=>x.id===b.dataset.exedit),{}));
+  $$('[data-exres]').forEach(b=>b.onclick=()=>examResults(EX.list.find(x=>x.id===b.dataset.exres)));
+  $$('[data-exdel]').forEach(b=>b.onclick=async()=>{ const e=EX.list.find(x=>x.id===b.dataset.exdel);
+    if(!await ask(`Xóa bài kiểm tra <b>${esc(e.title)}</b>? Đề, đáp án và toàn bộ bài nộp của học sinh cho bài này sẽ bị xóa vĩnh viễn (điểm đã lưu trong lịch sử làm bài của từng em vẫn còn).`,'Xóa bài kiểm tra')) return;
+    try{ const ss=await S.db.collection('examsub').where('examId','==',e.id).get(); for (const d of ss.docs) await d.ref.delete();
+      await S.db.doc('examq/'+e.id).delete(); await S.db.doc('examkey/'+e.id).delete(); await S.db.doc('exams/'+e.id).delete(); toast('Đã xóa'); vExams(); }catch(err){ toast(errMsg(err)); } });
+}
+async function examEditor(e, opts){
+  let studs=[]; try{ studs=await examStudents(); }catch(_){}
+  const classes=[...new Set(studs.map(s=>String(s.className||'').trim()).filter(Boolean))].sort();
+  const now=Date.now(); const isNew=!e;
+  e = e || { title:'', kind:'tx', subject:S.subj, grade:12, classes:[], openAt:now, dueAt:now+7*86400000, minutes:45, allowLate:true, showAns:'submit' };
+  const fromBank=opts.fromBank||null;
+  openModal(`<h2>${isNew?'Tạo bài kiểm tra':'Sửa bài kiểm tra'}</h2>
+    <div class="grid g2"><div style="grid-column:1/-1"><label class="f">Tên bài</label><input type="text" id="xTitle" value="${esc(e.title)}" placeholder="VD: Kiểm tra giữa kỳ I – Toán 12"></div>
+      <div><label class="f">Loại</label><select id="xKind">${Object.entries(EXAM_KIND).map(([k,v])=>`<option value="${k}" ${e.kind===k?'selected':''}>${v}</option>`).join('')}</select></div>
+      <div class="grid g2" style="gap:8px"><div><label class="f">Môn</label><select id="xSubj">${Object.entries(SUBJECTS).map(([k,v])=>`<option value="${k}" ${e.subject===k?'selected':''}>${v.name}</option>`).join('')}</select></div><div><label class="f">Khối</label><select id="xGrade">${[10,11,12].map(g=>`<option ${+e.grade===g?'selected':''}>${g}</option>`).join('')}</select></div></div>
+      <div><label class="f">Mở lúc</label><input type="datetime-local" id="xOpen" value="${toLocalInput(e.openAt)}"></div>
+      <div><label class="f">Hạn nộp</label><input type="datetime-local" id="xDue" value="${toLocalInput(e.dueAt)}"></div>
+      <div><label class="f">Thời gian làm bài</label><select id="xMin">${[0,10,15,20,30,45,50,60,90,120].map(m=>`<option value="${m}" ${+e.minutes===m?'selected':''}>${m?m+' phút':'Không giới hạn'}</option>`).join('')}</select></div>
+      <div><label class="f">Xem đáp án, lời giải</label><select id="xAns"><option value="submit" ${e.showAns!=='due'?'selected':''}>Ngay sau khi nộp</option><option value="due" ${e.showAns==='due'?'selected':''}>Sau hạn nộp (chỉ thấy điểm trước)</option></select></div></div>
+    <label class="row mt" style="gap:6px;cursor:pointer"><input type="checkbox" id="xLate" ${e.allowLate?'checked':''}> Cho nộp sau hạn (ghi là nộp trễ)</label>
+    <label class="f mt">Giao cho lớp</label><div class="row" id="xCls" style="flex-wrap:wrap;gap:6px">${classes.length?classes.map(c=>`<label class="chip" style="cursor:pointer;padding:5px 10px"><input type="checkbox" value="${esc(c)}" ${(e.classes||[]).includes(c)?'checked':''}> ${esc(c)}</label>`).join(''):'<span class="small muted">Chưa có học sinh</span>'}</div>
+    <div class="hint">Không chọn lớp nào = giao cho tất cả học sinh.</div>
+    ${isNew?`<h3 class="mt">Câu hỏi của bài kiểm tra</h3>
+    ${fromBank?`<div class="banner" style="background:var(--pri-soft);border-color:#d6d2ff;color:var(--ink)">Dùng <b>${fromBank.length}</b> câu đã chọn trong Ngân hàng câu hỏi (giữ nguyên thứ tự, mọi học sinh cùng đề).</div>`:`
+    <div class="seg" id="xSrc"><button data-s="json" class="on">Dán JSON (đề thầy/cô soạn)</button><button data-s="bp">Theo cấu trúc đề</button></div>
+    <div id="xSrcBox" class="mt"></div>`}`:'<p class="hint mt">Không đổi được câu hỏi của bài đã tạo — muốn đổi đề hãy tạo bài mới.</p>'}
+    <div class="small mt" id="xMsg"></div>
+    <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Hủy</button><button class="btn" id="xSave">${isNew?'Tạo và giao bài':'Lưu thay đổi'}</button></div>`, true);
+  let src='json';
+  const srcBox=()=>{ const b=$('#xSrcBox'); if(!b) return;
+    if (src==='json') b.innerHTML=`<textarea id="xJson" rows="6" style="font-family:monospace;font-size:12px" placeholder='Dán JSON câu hỏi xuất từ Xưởng soạn câu hỏi (Nhập đề có sẵn → Xuất JSON). Câu hỏi sẽ CHỈ nằm trong bài kiểm tra này, không đưa vào ngân hàng luyện tập.'></textarea><div class="hint">Đề thầy/cô soạn (PDF/Word) → tải lên Xưởng, tab "Nhập đề có sẵn" → duyệt → Xuất JSON → dán vào đây. Thứ tự câu giữ nguyên như trong file.</div>`;
+    else { const bps=S.blueprints.filter(bp=>bpSubject(bp)===$('#xSubj').value); b.innerHTML = bps.length?`<select id="xBp">${bps.map(bp=>`<option value="${bp.id}">${esc(bp.name)} (${bp.slots.length} câu)</option>`).join('')}</select><div class="hint">Hệ thống bốc một bộ câu theo cấu trúc (ưu tiên Kho đề chuẩn); mọi học sinh làm cùng một đề.</div>`:'<div class="small muted">Môn này chưa có cấu trúc đề — tạo ở mục "Cấu trúc đề" trước.</div>'; } };
+  $$('#xSrc button').forEach(b=>b.onclick=()=>{ src=b.dataset.s; $$('#xSrc button').forEach(x=>x.classList.toggle('on',x===b)); srcBox(); });
+  if ($('#xSubj')) $('#xSubj').onchange=()=>{ if(src==='bp') srcBox(); };
+  srcBox();
+  $('#xSave').onclick=async()=>{
+    const d={ title:$('#xTitle').value.trim(), kind:$('#xKind').value, subject:$('#xSubj').value, grade:+$('#xGrade').value, openAt:new Date($('#xOpen').value).getTime(), dueAt:new Date($('#xDue').value).getTime(), minutes:+$('#xMin').value, allowLate:$('#xLate').checked, showAns:$('#xAns').value, classes:$$('#xCls input:checked').map(i=>i.value), updatedAt:Date.now() };
+    if (!d.title){ toast('Hãy đặt tên bài kiểm tra'); return; }
+    if (!(d.openAt>0) || !(d.dueAt>0) || d.dueAt<=d.openAt){ toast('Hạn nộp phải sau thời điểm mở bài'); return; }
+    const btn=$('#xSave'); btn.disabled=true; const msg=$('#xMsg');
+    try{
+      if (!isNew){ await withRetry(()=>S.db.doc('exams/'+e.id).update(d)); closeModal(); toast('Đã lưu'); vExams(); return; }
+      let qs=[];
+      if (fromBank) qs=fromBank.map(q=>({...q}));
+      else if (src==='json'){ let arr; try{ arr=JSON.parse($('#xJson').value); if(!Array.isArray(arr)) arr=arr.questions||arr.items; if(!Array.isArray(arr)) throw 0; }catch(_){ toast('JSON không hợp lệ'); btn.disabled=false; return; } qs=arr; }
+      else { const bp=S.blueprints.find(x=>x.id===($('#xBp')||{}).value); if(!bp){ toast('Chưa chọn cấu trúc đề'); btn.disabled=false; return; } const r=await buildFromBlueprint(bp); qs=r.items.map(it=>it.q); }
+      const eid=newId('ex'); const items=[], keys=[]; let bad=0;
+      msg.innerHTML='<span class="spin"></span> Đang lưu đề…';
+      for (let i=0;i<qs.length;i++){
+        const raw=qs[i]; const c=cleanQ({...raw, grade:raw.grade||d.grade, subject:raw.subject||d.subject});
+        c.grade=c.grade||d.grade; if (!c.topic) c.topic=(allTopics(c.grade, d.subject)[0]||{}).key||'';
+        const err=validateQ(c); if (err){ bad++; continue; }
+        const id = (fromBank || src==='bp') && raw.id && !raw.img && !raw.solImg ? raw.id : null; // câu lấy từ ngân hàng: giữ mã câu (dùng lại hình, thống kê)
+        const it={ id: id || `ex_${eid}_${items.length}`, type:c.type, topic:c.topic, level:c.level, grade:c.grade, subject:c.subject, stem:c.stem };
+        if (c.options) it.options=c.options; if (c.statements) it.statements=c.statements;
+        if (c.passage){ it.passage=c.passage; it.gid=c.gid; if (c.gi!==undefined) it.gi=c.gi; }
+        if (raw.img || raw.solImg){ await withRetry(()=>S.db.doc('bankimg/'+it.id).set({q:raw.img||null, s:raw.solImg||null})); if (raw.img) it.hasImg=true; if (raw.solImg) it.hasSolImg=true; }
+        else { if (raw.hasImg) it.hasImg=true; if (raw.hasSolImg) it.hasSolImg=true; }
+        items.push(it); keys.push({ answer:c.answer, solution:c.solution||'' });
+      }
+      if (!items.length){ toast('Không có câu hỏi hợp lệ'); btn.disabled=false; msg.textContent=''; return; }
+      await withRetry(()=>S.db.doc('examq/'+eid).set({ items }));
+      await withRetry(()=>S.db.doc('examkey/'+eid).set({ keys }));
+      await withRetry(()=>S.db.doc('exams/'+eid).set({ ...d, n:items.length, createdAt:Date.now(), createdBy:S.uid }));
+      closeModal(); toast(`Đã giao bài kiểm tra ${items.length} câu${bad?` (bỏ qua ${bad} câu thiếu thông tin)`:''}`);
+      if (fromBank){ BSTATE.sel.clear(); }
+      go('kiem-tra',true);
+    }catch(err){ toast(errMsg(err)); btn.disabled=false; msg.textContent=''; }
+  };
+}
+async function examResults(e){
+  const app=$('#app');
+  app.innerHTML=`<button class="btn ghost sm mb" id="exBack">← Danh sách bài kiểm tra</button><h1>${esc(e.title)}</h1><p class="sub">${esc(EXAM_KIND[e.kind]||'')} · Hạn nộp ${fmtDT(e.dueAt)}</p><div id="exRes"><div class="empty"><span class="spin"></span> Đang chấm…</div></div>`;
+  $('#exBack').onclick=()=>go('kiem-tra',true);
+  try{
+    const [studs, ss, qd, kd]=await Promise.all([examStudents(), S.db.collection('examsub').where('examId','==',e.id).get(), S.db.doc('examq/'+e.id).get(), S.db.doc('examkey/'+e.id).get()]);
+    const qs=(qd.data()||{}).items||[], keys=(kd.data()||{}).keys||[];
+    const grade=sub=>{ let p=0,m=0; qs.forEach((q0,i)=>{ const q={...q0, answer:(keys[i]||{}).answer}; const a=(sub.answers||{})[i]; const g=gradeItem(q, a===undefined?null:a); p+=g.p; m+=g.mx; }); return m?r2(p/m*10):0; };
+    const subs={}; ss.docs.forEach(d=>{ const x=d.data(); subs[x.uid]=x; });
+    const target=studs.filter(s=>!e.classes||!e.classes.length||e.classes.some(c=>normCls(c)===normCls(s.className)));
+    const ids=new Set(target.map(s=>s.id)); Object.values(subs).forEach(x=>{ if(!ids.has(x.uid)){ target.push({id:x.uid, name:x.name, className:x.className}); ids.add(x.uid); } });
+    const rows=target.map(s=>{ const sub=subs[s.id]; const st=examStatus(e, sub); return { s, sub, st, sc: sub?grade(sub):null }; })
+      .sort((a,b)=>(a.s.className||'').localeCompare(b.s.className||'')||(a.s.name||'').localeCompare(b.s.name||''));
+    const done=rows.filter(r=>r.sub), onTime=rows.filter(r=>r.st.k==='ontime').length, late=rows.filter(r=>r.st.k==='late').length;
+    const avg=done.length? r2(done.reduce((a,r)=>a+r.sc,0)/done.length):0;
+    $('#exRes').innerHTML=`<div class="grid g4 mb">${[['Đã nộp',`${done.length}/${rows.length}`],['Đúng hạn',onTime],['Nộp trễ',late],['Điểm TB',done.length?fmt10(avg):'—']].map(([k,v])=>`<div class="card stat"><div class="big">${v}</div><div class="muted small">${k}</div></div>`).join('')}</div>
+      <div class="row mb"><button class="btn ghost sm" id="exCsv">Sao chép bảng điểm (CSV)</button></div>
+      <div class="card" style="padding:6px 10px"><table class="tbl"><tr><th>Họ tên</th><th>Lớp</th><th>Trạng thái</th><th class="num">Điểm</th><th>Nộp lúc</th><th></th></tr>
+      ${rows.map(r=>`<tr><td><b>${esc(r.s.name||'')}</b></td><td>${esc(r.s.className||'')}</td><td><span class="chip ${r.st.cls}">${r.sub?r.st.label:(r.st.k==='open'||r.st.k==='soon'?'Chưa làm':'Không nộp')}</span></td><td class="num">${r.sub?`<b>${fmt10(r.sc)}</b>`:'—'}</td><td class="small">${r.sub?fmtDT(tsMs(r.sub.submittedAt)):'—'}</td><td>${r.sub?`<button class="btn ghost sm" data-exsv="${esc(r.s.id)}">Xem bài</button>`:''}</td></tr>`).join('')}</table></div>`;
+    $('#exCsv').onclick=async()=>{ const lines=[['Họ tên','Lớp','Trạng thái','Điểm','Nộp lúc'].join(',')].concat(rows.map(r=>[r.s.name||'',r.s.className||'',r.sub?r.st.label:'Chưa nộp',r.sub?String(r.sc).replace('.',','):'',r.sub?fmtDT(tsMs(r.sub.submittedAt)):''].map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(','))); try{ await navigator.clipboard.writeText(lines.join('\n')); toast('Đã sao chép — dán vào Excel/Google Sheets'); }catch(_){ toast('Không sao chép được'); } };
+    $$('[data-exsv]').forEach(b=>b.onclick=async()=>{ const r=await examBuildAttempt(e, b.dataset.exsv); if (r) vResult(r, true, ()=>examResults(e)); });
+  }catch(err){ $('#exRes').innerHTML=`<div class="banner">${esc(errMsg(err))}</div>`; }
+}
+
 /* ===================== Kết quả & xem lại ===================== */
 function vResult(att, isReview, backFn){
   const app=$('#app');
+  if (att.hideUntil && Date.now()<att.hideUntil && !S.isTeacher){
+    S.quiz = S.quiz && S.quiz.done ? null : S.quiz;
+    const sc=att.score10;
+    app.innerHTML=`${backFn?'<button class="btn ghost sm mb" id="backBtn">← Quay lại</button>':''}<div class="card" style="max-width:560px;margin:20px auto;text-align:center">
+      <div class="muted small">${esc(att.name||'')} · ${fmtDate(att.at)}</div>
+      <div class="big" style="color:${sc>=8?'var(--good)':sc>=5?'var(--warn)':'var(--bad)'};margin-top:8px">${fmt10(sc)}</div><div class="muted">/ 10 điểm${att.examLate?' · <b style="color:var(--bad)">nộp trễ hạn</b>':' · nộp đúng hạn'}</div>
+      <p class="mt">Đáp án và lời giải chi tiết sẽ hiện sau hạn nộp <b>${fmtDT(att.hideUntil)}</b> (xem lại ở mục "Bài kiểm tra" hoặc "Lịch sử làm bài").</p>
+      <div class="row mt" id="saveState" style="justify-content:center">${isReview?'':'<span class="muted small"><span class="spin"></span> Đang lưu kết quả…</span>'}</div>
+      <div class="row mt" style="justify-content:center"><button class="btn ghost" id="toExams">Về danh sách bài kiểm tra</button></div></div>`;
+    if (backFn) $('#backBtn').onclick=backFn; $('#toExams').onclick=()=>go('kiem-tra',true);
+    return;
+  }
   S.quiz = S.quiz && S.quiz.done ? null : S.quiz;
   const byTopic={}; att.items.forEach(it=>{ const o=byTopic[it.tp]||(byTopic[it.tp]={n:0,s:0}); o.n++; o.s+=it.f; });
   const wrong = att.items.filter(it=>it.f<1).length;
@@ -1332,7 +1584,7 @@ function renderBank(){
   const bank=bankG.filter(q=>!BSTATE.kho||qKho(q)===BSTATE.kho);
   if (BSTATE.topic && !topics.some(t=>t.key===BSTATE.topic)) BSTATE.topic='';
   const cnt={}; bank.forEach(q=>{ const c=cnt[q.topic]||(cnt[q.topic]={mcq:0,tf:0,short:0}); c[q.type]++; });
-  const f=bank.filter(q=>(!BSTATE.topic||q.topic===BSTATE.topic)&&(!BSTATE.type||q.type===BSTATE.type)&&(!BSTATE.level||q.level===BSTATE.level)&&(!BSTATE.q||(q.stem+' '+(q.solution||'')).toLowerCase().includes(BSTATE.q.toLowerCase()))).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+  const f=bank.filter(q=>(!BSTATE.topic||q.topic===BSTATE.topic)&&(!BSTATE.type||q.type===BSTATE.type)&&(!BSTATE.tt||(BSTATE.tt==='1')===isTT(q))&&(!BSTATE.level||q.level===BSTATE.level)&&(!BSTATE.q||(q.stem+' '+(q.solution||'')).toLowerCase().includes(BSTATE.q.toLowerCase()))).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   const per=15, pages=Math.max(1,Math.ceil(f.length/per)); BSTATE.page=Math.min(BSTATE.page,pages-1);
   const view=f.slice(BSTATE.page*per,(BSTATE.page+1)*per);
   box.innerHTML=`
@@ -1347,13 +1599,14 @@ function renderBank(){
   <div class="row mt mb">
     <select id="fTopic" style="width:auto;max-width:300px"><option value="">Tất cả chủ đề</option>${topics.map(t=>`<option value="${t.key}" ${BSTATE.topic===t.key?'selected':''}>${esc(t.name)}</option>`).join('')}</select>
     <select id="fType" style="width:auto"><option value="">Mọi dạng</option>${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${BSTATE.type===k?'selected':''}>${v}</option>`).join('')}</select>
+    <select id="fTT" style="width:auto"><option value="">Mọi bối cảnh</option><option value="1" ${BSTATE.tt==='1'?'selected':''}>🏗 Toán thực tế</option><option value="0" ${BSTATE.tt==='0'?'selected':''}>Toán thuần túy</option></select>
     <select id="fLv" style="width:auto"><option value="">Mọi mức độ</option>${Object.entries(LEVELS).map(([k,v])=>`<option value="${k}" ${BSTATE.level===k?'selected':''}>${v}</option>`).join('')}</select>
     <input type="text" id="fQ" placeholder="Tìm trong đề/lời giải…" style="max-width:240px" value="${esc(BSTATE.q)}">
     <span class="muted small">${f.length} câu</span>${f.length?`<button class="btn ghost sm" id="moveKho">Chuyển ${f.length} câu đang lọc sang ${BSTATE.kho==='chuan'?'kho ôn tập':'kho đề chuẩn'}</button>`:''}</div>
   <div class="card row" id="selBar" style="position:sticky;top:104px;z-index:5;padding:10px 14px;gap:8px;flex-wrap:wrap;${BSTATE.sel.size?'border-color:var(--acc);background:#fffaf0':''}">
     <button class="btn ghost sm" id="selPage">☑ Chọn cả trang này (${view.length})</button><button class="btn ghost sm" id="selFilt">Chọn tất cả ${f.length} câu đang lọc</button>
-    ${BSTATE.sel.size?`<b class="small">Đã chọn ${BSTATE.sel.size} câu</b><button class="btn acc sm" id="selChuan">⭐ Đưa vào Kho đề chuẩn</button><button class="btn ghost sm" id="selOn">Đưa về Kho ôn tập</button><button class="btn ghost sm" id="selClr">Bỏ chọn</button>`:'<span class="small muted">Tích ô ở đầu mỗi câu, hoặc bấm ☆ trên từng câu để đưa ngay vào Kho đề chuẩn.</span>'}</div>
-  <div id="bList">${view.length?view.map(q=>`<div class="q" ${BSTATE.sel.has(q.id)?'style="outline:2px solid var(--acc)"':''}><div class="qhead"><input type="checkbox" data-sel="${q.id}" ${BSTATE.sel.has(q.id)?'checked':''} style="width:18px;height:18px;cursor:pointer" title="Chọn câu này"><span class="chip pri">${TYPE_SHORT[q.type]}</span><span class="chip">${esc(topicName(q.topic))}</span><span class="chip">${LEVELS[q.level]||''}</span>${q.src==='ai'?'<span class="chip warn">AI</span>':''}${qKho(q)==='chuan'?'<span class="chip good">⭐ Đề chuẩn</span>':''}${q.gid?'<span class="chip">📄 đoạn văn</span>':''}<span style="margin-left:auto" class="row" ${canEditSubj(qSubject(q))?'':'hidden'}><button class="btn ${qKho(q)==='chuan'?'acc':'ghost'} sm" data-star="${q.id}" title="${qKho(q)==='chuan'?'Đang ở Kho đề chuẩn — bấm để đưa về Kho ôn tập':'Bấm để đưa vào Kho đề chuẩn'}">${qKho(q)==='chuan'?'⭐ Đề chuẩn':'☆ Đề chuẩn'}</button><button class="btn ghost sm" data-ed="${q.id}">Sửa</button><button class="btn danger sm" data-del="${q.id}">Xóa</button></span></div>${previewHtml(q,true)}</div>`).join(''):'<div class="card empty">Không có câu hỏi phù hợp.</div>'}</div>
+    ${BSTATE.sel.size?`<b class="small">Đã chọn ${BSTATE.sel.size} câu</b><button class="btn acc sm" id="selChuan">⭐ Đưa vào Kho đề chuẩn</button><button class="btn ghost sm" id="selOn">Đưa về Kho ôn tập</button><button class="btn ghost sm" id="selTT1">🏗 Là toán thực tế</button><button class="btn ghost sm" id="selTT0">Không phải thực tế</button><button class="btn ghost sm" id="selExam">📝 Tạo bài kiểm tra từ ${BSTATE.sel.size} câu</button><button class="btn ghost sm" id="selClr">Bỏ chọn</button>`:'<span class="small muted">Tích ô ở đầu mỗi câu, hoặc bấm ☆ trên từng câu để đưa ngay vào Kho đề chuẩn.</span>'}</div>
+  <div id="bList">${view.length?view.map(q=>`<div class="q" ${BSTATE.sel.has(q.id)?'style="outline:2px solid var(--acc)"':''}><div class="qhead"><input type="checkbox" data-sel="${q.id}" ${BSTATE.sel.has(q.id)?'checked':''} style="width:18px;height:18px;cursor:pointer" title="Chọn câu này"><span class="chip pri">${TYPE_SHORT[q.type]}</span><span class="chip">${esc(topicName(q.topic))}</span><span class="chip">${LEVELS[q.level]||''}</span>${q.src==='ai'?'<span class="chip warn">AI</span>':''}${qKho(q)==='chuan'?'<span class="chip good">⭐ Đề chuẩn</span>':''}${q.gid?'<span class="chip">📄 đoạn văn</span>':''}${isTT(q)?`<span class="chip" title="${q.tt===true?'Đã đánh dấu toán thực tế':'Tự nhận là toán thực tế (chưa đánh dấu)'}">🏗 Thực tế${q.tt===true?'':'?'}</span>`:''}<span style="margin-left:auto" class="row" ${canEditSubj(qSubject(q))?'':'hidden'}><button class="btn ${qKho(q)==='chuan'?'acc':'ghost'} sm" data-star="${q.id}" title="${qKho(q)==='chuan'?'Đang ở Kho đề chuẩn — bấm để đưa về Kho ôn tập':'Bấm để đưa vào Kho đề chuẩn'}">${qKho(q)==='chuan'?'⭐ Đề chuẩn':'☆ Đề chuẩn'}</button><button class="btn ghost sm" data-ed="${q.id}">Sửa</button><button class="btn danger sm" data-del="${q.id}">Xóa</button></span></div>${previewHtml(q,true)}</div>`).join(''):'<div class="card empty">Không có câu hỏi phù hợp.</div>'}</div>
   <div class="row end">${pages>1?`<button class="btn ghost sm" id="pPrev" ${BSTATE.page?'':'disabled'}>‹ Trước</button><span class="small">Trang ${BSTATE.page+1}/${pages}</span><button class="btn ghost sm" id="pNext" ${BSTATE.page<pages-1?'':'disabled'}>Sau ›</button>`:''}</div>`;
   typeset($('#bList')); hydrateImgs($('#bList'));
   $$('#bGrade button').forEach(b=>b.onclick=async()=>{ BSTATE.grade=+b.dataset.g; BSTATE.topic=''; BSTATE.page=0; box.innerHTML='<div class="empty"><span class="spin"></span></div>'; try{ await loadBank(BSTATE.grade,true);}catch(e){} renderBank(); });
@@ -1366,6 +1619,9 @@ function renderBank(){
   $('#selFilt').onclick=()=>{ f.forEach(q=>BSTATE.sel.add(q.id)); keepY(); };
   const selQs=()=>bankG.filter(q=>BSTATE.sel.has(q.id));
   const doSel=async(to,btn)=>{ const qs=selQs(); if(!qs.length) return; btn.disabled=true; btn.textContent='Đang chuyển…'; const k=await setKho(qs,to,BSTATE.grade); toast(`Đã đưa ${k} câu vào ${KHO[to]}`); BSTATE.sel.clear(); keepY(); };
+  if ($('#fTT')) $('#fTT').onchange=e=>{ BSTATE.tt=e.target.value; BSTATE.page=0; renderBank(); };
+  const doTT=async(v,btn)=>{ const qs=selQs(); if(!qs.length) return; btn.disabled=true; btn.textContent='Đang lưu…'; let k=0; for (const q of qs){ try{ await withRetry(()=>S.db.doc('bank/'+q.id).update({tt:v, updatedAt:Date.now()})); q.tt=v; k++; }catch(e){ toast(errMsg(e)); break; } } if(k) await bumpBank([BSTATE.grade]); toast(v?`Đã đánh dấu ${k} câu là toán thực tế`:`Đã bỏ đánh dấu ${k} câu`); BSTATE.sel.clear(); keepY(); };
+  if ($('#selTT1')){ $('#selTT1').onclick=e=>doTT(true,e.target); $('#selTT0').onclick=e=>doTT(false,e.target); $('#selExam').onclick=()=>examEditor(null, {fromBank:selQs()}); }
   if ($('#selChuan')){ $('#selChuan').onclick=e=>doSel('chuan',e.target); $('#selOn').onclick=e=>doSel('on',e.target); $('#selClr').onclick=()=>{ BSTATE.sel.clear(); keepY(); }; }
   $$('[data-star]').forEach(b=>b.onclick=async()=>{ const q=bankG.find(x=>x.id===b.dataset.star); if(!q) return; const to=qKho(q)==='chuan'?'on':'chuan'; b.disabled=true; const k=await setKho([q],to,BSTATE.grade); if(k) toast(to==='chuan'?'⭐ Đã đưa vào Kho đề chuẩn':'Đã đưa về Kho ôn tập'); keepY(); });
   $('#fTopic').onchange=e=>{BSTATE.topic=e.target.value;BSTATE.page=0;renderBank();};
@@ -1422,6 +1678,7 @@ function editorModal(q, after, opts={}){
       <div><label class="f">Lớp</label><select id="eGrade">${[10,11,12].map(g=>`<option ${+q.grade===g?'selected':''}>${g}</option>`).join('')}</select></div>
       <div><label class="f">Mức độ</label><select id="eLv">${Object.entries(LEVELS).map(([k,v])=>`<option value="${k}" ${q.level===k?'selected':''}>${v}</option>`).join('')}</select></div></div>
     <label class="f">Chủ đề</label><select id="eTopic"></select>
+    <label class="row mt" style="gap:6px;cursor:pointer"><input type="checkbox" id="eTT" ${isTT(q)?'checked':''}> 🏗 Toán thực tế (bài toán có bối cảnh thực tế)</label>
     <details ${q.passage?'open':''}><summary class="small" style="cursor:pointer;margin-top:10px"><b>Đoạn văn dùng chung</b> (đọc hiểu, đọc điền, thí nghiệm… — không bắt buộc)</summary><textarea id="ePsg" rows="5" placeholder="Các câu có cùng đoạn văn sẽ luôn đi cùng nhau trong đề">${esc(q.passage||'')}</textarea><div class="hint">Muốn nhiều câu dùng chung một đoạn: dán đúng cùng một đoạn văn vào từng câu.</div></details>
     <label class="f">Đề bài</label><textarea id="eStem" rows="4">${esc(q.stem||'')}</textarea>
     <div class="hint">Công thức viết bằng LaTeX trong dấu $…$, ví dụ: $\\int_0^1 x^2\\,dx$, $\\frac{a}{b}$, $\\sqrt{3}$.</div>
@@ -1441,7 +1698,7 @@ function editorModal(q, after, opts={}){
     else $('#eBody').innerHTML=`<label class="f">Đáp số</label><input type="text" id="eAnsS" value="${esc(typeof q.answer==='string'?q.answer:'')}" placeholder="VD: 1,5"><div class="hint">Tối đa 4 ký tự như phiếu thi. Nhiều đáp số chấp nhận được thì ngăn cách bằng dấu | (VD: 0,5|-0,5).</div>`;
     $$('#eBody input,#eBody select').forEach(x=>x.oninput=x.onchange=sync);
   };
-  const read=()=>{ const t=$('#eType').value; const o={...q, type:t, subject:$('#eSubj').value, kho:$('#eKho').value, passage:$('#ePsg').value, grade:+$('#eGrade').value, topic:$('#eTopic').value, level:$('#eLv').value, stem:$('#eStem').value, solution:$('#eSol').value};
+  const read=()=>{ const t=$('#eType').value; const o={...q, type:t, subject:$('#eSubj').value, kho:$('#eKho').value, tt:$('#eTT').checked, passage:$('#ePsg').value, grade:+$('#eGrade').value, topic:$('#eTopic').value, level:$('#eLv').value, stem:$('#eStem').value, solution:$('#eSol').value};
     if (!o.passage.trim()) { delete o.passage; delete o.gid; } else if (o.gid && normPassage(o.passage)!==normPassage(q.passage||'')) delete o.gid;
     if (t==='mcq'){ o.options=$$('.eOpt').map(x=>x.value); const c=$('input[name=eAns]:checked'); o.answer=c?+c.value:-1; delete o.statements; }
     else if (t==='tf'){ o.statements=$$('.eSt').map(x=>x.value); o.answer=$$('.eTf').map(x=>x.value==='1'); delete o.options; }
@@ -1781,6 +2038,7 @@ const AI_SCHEMA = `Mỗi câu là một object JSON có các trường:
 - "statements": mảng đúng 4 mệnh đề a, b, c, d, KHÔNG ghi "a)" ở đầu (chỉ với tf)
 - "answer": với mcq là số 0-3 (vị trí phương án đúng); với tf là mảng 4 giá trị true/false; với short là chuỗi đáp số tối đa 4 ký tự, dùng dấu phẩy thập phân, ví dụ "1,5" hoặc "-12" (đề phải yêu cầu làm tròn nếu kết quả không đẹp)
 - "solution": lời giải (xem QUY TẮC LỜI GIẢI).
+- "thucTe": true nếu là bài toán có bối cảnh thực tế (đời sống, kinh tế, kĩ thuật, khoa học, đo đạc…) như phần lớn câu trả lời ngắn của đề thi tốt nghiệp THPT; false nếu là bài toán thuần túy.
 - "solSrc": "hdg" nếu lời giải lấy từ lời giải/hướng dẫn giải có sẵn trong tài liệu; "ai" nếu tài liệu không có lời giải cho câu này và bạn tự soạn.
 - "warn": (chỉ khi cần) một câu ngắn báo cho giáo viên nếu bạn nghi đáp án/hướng dẫn giải có sẵn bị sai hoặc thiếu — KHÔNG tự sửa đáp án.
 - "passage": CHỈ dùng khi nhiều câu dùng chung một đoạn văn/đoạn thông tin (đọc hiểu, điền từ vào đoạn văn, "Sử dụng thông tin sau cho câu 3 và 4"…): chép NGUYÊN VẸN đoạn đó vào "passage" của MỖI câu trong cụm (giống hệt nhau), còn "stem" chỉ ghi phần hỏi riêng của câu; "gi" là thứ tự câu trong cụm (1, 2, 3…). Câu độc lập thì bỏ qua hai trường này.
@@ -1850,6 +2108,7 @@ async function vAI(){
 }
 
 /* ---------- Tab 1: soạn câu mới ---------- */
+function wsSamples(){ try{ return localStorage.getItem('v2p-ws-samples')||''; }catch(e){ return ''; } }
 function genForm(form){
   const A=ASTATE;
   form.innerHTML=`<div class="grid g4">
@@ -1859,19 +2118,22 @@ function genForm(form){
     <div><label class="f">Mức độ</label><select id="aL">${Object.entries(LEVELS).map(([k,v])=>`<option value="${k}" ${A.level===k?'selected':''}>${v}</option>`).join('')}</select></div>
     <div><label class="f">Số câu</label><select id="aN">${[3,5,8,10].map(n=>`<option ${A.count===n?'selected':''}>${n}</option>`).join('')}</select></div>
     <div></div></div>
-    <label class="f">Yêu cầu thêm (không bắt buộc)</label><textarea id="aNote" rows="2" placeholder="VD: tập trung bài toán thực tế; bám sát đề minh họa 2025…">${esc(A.note)}</textarea>
+    <label class="row mt" style="gap:6px;cursor:pointer"><input type="checkbox" id="aTT" ${A.tt?'checked':''}> 🏗 Bài toán thực tế (bối cảnh đời sống, kinh tế, kĩ thuật… như đề thi THPT)</label>
+    <label class="f">Yêu cầu thêm (không bắt buộc)</label><textarea id="aNote" rows="2" placeholder="VD: bám sát đề minh họa 2025…">${esc(A.note)}</textarea>
+    <label class="f">Câu mẫu / đề mẫu của thầy cô (không bắt buộc) — AI sẽ ra câu mới cùng văn phong, độ khó và kiểu bối cảnh</label>
+    <textarea id="aSamples" rows="4" placeholder="Dán vài câu trong bộ đề thầy/cô tự soạn (kèm đáp số nếu có). Nội dung được nhớ cho lần sau.">${esc(wsSamples())}</textarea>
     <div class="hint">Câu AI tự soạn không có hình vẽ. Câu cần hình: thầy/cô dùng tab "Nhập đề có sẵn", hoặc bấm Sửa để tải/cắt hình.</div>
     <div class="row end mt"><button class="btn" id="aGo" ${S.sample?'':'disabled'}>Soạn câu hỏi</button></div>`;
   const fillT=()=>{ $('#aT').innerHTML=allTopics(A.grade, S.subj).map(t=>`<option value="${t.key}" ${A.topic===t.key?'selected':''}>${esc(t.name)}</option>`).join(''); A.topic=$('#aT').value; };
   fillT();
   $('#aG').onchange=()=>{ A.grade=+$('#aG').value; fillT(); };
-  $('#aT').onchange=()=>A.topic=$('#aT').value; $('#aY').onchange=()=>A.type=$('#aY').value; $('#aL').onchange=()=>A.level=$('#aL').value; $('#aN').onchange=()=>A.count=+$('#aN').value; $('#aNote').oninput=()=>A.note=$('#aNote').value;
+  $('#aT').onchange=()=>A.topic=$('#aT').value; $('#aY').onchange=()=>A.type=$('#aY').value; $('#aL').onchange=()=>A.level=$('#aL').value; $('#aN').onchange=()=>A.count=+$('#aN').value; $('#aNote').oninput=()=>A.note=$('#aNote').value; $('#aTT').onchange=()=>A.tt=$('#aTT').checked; $('#aSamples').onchange=()=>{ try{ localStorage.setItem('v2p-ws-samples', $('#aSamples').value); }catch(e){} };
   $('#aGo').onclick=async()=>{
     let existing=[]; try{ existing=(await loadBank(A.grade)).filter(q=>q.topic===A.topic&&q.type===A.type).slice(-12).map(q=>'- '+q.stem.slice(0,140).replace(/\n/g,' ')); }catch(e){}
     if (S.subj==='anh' && A.type!=='mcq'){ toast('Môn Tiếng Anh chỉ dùng dạng trắc nghiệm — đã chuyển sang Trắc nghiệm'); A.type='mcq'; $('#aY').value='mcq'; }
     const prompt=`Bạn là ${subjRole()} giàu kinh nghiệm ở Việt Nam, ra đề theo cấu trúc đề thi tốt nghiệp THPT từ năm 2025 (chương trình GDPT 2018).
 Hãy soạn ${A.count} câu hỏi MỚI, dạng "${TYPES[A.type]}" (type="${A.type}"), lớp ${A.grade}, chủ đề "${topicName(A.topic)}" (topic="${A.topic}"), mức độ ${LEVELS[A.level]} (level="${A.level}").
-${A.note?'Yêu cầu thêm của giáo viên: '+A.note+'\n':''}Yêu cầu chất lượng:
+${A.tt?'- Tất cả câu là BÀI TOÁN THỰC TẾ: đặt trong bối cảnh cụ thể (đời sống, kinh tế, kĩ thuật, khoa học, đo đạc…), số liệu hợp lí, câu hỏi rõ đơn vị và cách làm tròn, giống phần trả lời ngắn của đề thi tốt nghiệp THPT 2025. Đặt "thucTe": true.\n':''}${A.note?'Yêu cầu thêm của giáo viên: '+A.note+'\n':''}${(()=>{ const s=($('#aSamples')&&$('#aSamples').value.trim())||''; try{ localStorage.setItem('v2p-ws-samples', s); }catch(e){} return s?'CÂU MẪU CỦA GIÁO VIÊN (chỉ để bắt chước văn phong, độ khó, kiểu bối cảnh và cách hỏi — KHÔNG chép lại, phải ra câu mới với số liệu/bối cảnh khác):\n'+s.slice(0,6000)+'\n':''; })()}Yêu cầu chất lượng:
 - Đúng kiến thức, đúng phạm vi chương trình. Tự giải lại từng câu và kiểm tra đáp án thật cẩn thận trước khi trả lời.
 - Trắc nghiệm: các phương án nhiễu hợp lý (đến từ lỗi sai thường gặp), vị trí đáp án đúng phân bố đều.
 - Đúng/Sai: 4 ý tăng dần độ khó, có cả ý đúng và ý sai.
@@ -2089,6 +2351,7 @@ function fillPassages(list){
 function normDraft(o, defaults){
   const q={...(defaults||{}), ...o, src:'ai'};
   if (q.stem) q.stem=stripSrc(q.stem);
+  if ('thucTe' in q){ q.tt=!!q.thucTe; delete q.thucTe; }
   if (!q.kho){ try{ q.kho=localStorage.getItem('v2p-ws-kho')||'on'; }catch(e){ q.kho='on'; } }
   if(defaults){ q.grade=defaults.grade; q.topic=q.topic||defaults.topic; }
   q.grade=+q.grade||topicGrade(q.topic)||12;

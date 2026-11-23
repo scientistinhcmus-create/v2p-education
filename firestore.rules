@@ -50,6 +50,40 @@ service cloud.firestore {
       allow write: if isFull();
     }
 
+    // ===== Bài kiểm tra =====
+    // Bài đang mở cho nộp (cho nộp trễ nếu giáo viên cho phép; châm chước 1 phút)
+    function examOpenForSubmit(eid) {
+      let e = get(/databases/$(database)/documents/exams/$(eid)).data;
+      return e.openAt <= request.time.toMillis() && (e.get('allowLate', false) || request.time.toMillis() <= e.dueAt + 60000);
+    }
+    // Thông tin bài kiểm tra (tên, lớp, hạn nộp)
+    match /exams/{eid} {
+      allow read: if canStudy();
+      allow write: if isAdmin();
+    }
+    // Đề (không có đáp án): chỉ xem được khi bài đã mở
+    match /examq/{eid} {
+      allow read: if isAdmin() || (canStudy() && get(/databases/$(database)/documents/exams/$(eid)).data.openAt <= request.time.toMillis());
+      allow write: if isAdmin();
+    }
+    // Đáp án + lời giải: học sinh chỉ đọc được SAU KHI đã nộp bài
+    match /examkey/{eid} {
+      allow read: if isAdmin() || (signedIn() && exists(/databases/$(database)/documents/examsub/$(eid + '_' + request.auth.uid)));
+      allow write: if isAdmin();
+    }
+    // Bài nộp: mỗi học sinh một lần, giờ nộp lấy theo máy chủ
+    match /examsub/{sid} {
+      allow get: if isAdmin() || (signedIn() && sid.matches('.*_' + request.auth.uid));
+      allow list: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if canStudy() && request.resource.data.uid == request.auth.uid
+        && sid == request.resource.data.examId + '_' + request.auth.uid
+        && request.resource.data.submittedAt == request.time
+        && examOpenForSubmit(request.resource.data.examId);
+      allow update: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score10', 'pts', 'max']));
+      allow delete: if isAdmin();
+    }
+
     // Hồ sơ + thống kê học sinh
     match /students/{uid} {
       allow read: if isSelf(uid) || isAdmin();
