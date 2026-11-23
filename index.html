@@ -781,7 +781,10 @@ async function vSetup(){
   $$('#presetSeg button').forEach(b=>b.onclick=()=>{ st.preset=b.dataset.p; persistSetup(); vSetup(); });
   $$('#srcSeg button').forEach(b=>b.onclick=()=>{ st.src=b.dataset.src; persistSetup(); vSetup(); });
   $$('#ttSeg button').forEach(b=>b.onclick=()=>{ st.tt=b.dataset.tt; persistSetup(); $$('#ttSeg button').forEach(x=>x.classList.toggle('on',x===b)); updAvail(); });
-  if ($('#ttGo')) $('#ttGo').onclick=()=>{ const n=+$('#ttN').value||6; const pl=bank.filter(q=>q.type==='short'&&isTT(q)); const items=sortByLevel(pick(pl, n, S.setup.adaptive)).map(mkItem); if(!items.length){ toast('Chưa có câu trả lời ngắn toán thực tế ở lớp này'); return; } startQuiz({ grade:st.grade, subject:S.subj, src:st.src, topics:[...new Set(items.map(x=>x.q.topic))], name:`${SUB.name} ${st.grade} – Trả lời ngắn toán thực tế`, minutes: Math.round(n*7.5) }, items); };
+  const ttSel=()=>$$('#ttTopics input:checked').map(i=>i.value);
+  const ttUpd=()=>{ const s=ttSel(); const n=bank.filter(q=>q.type==='short'&&isTT(q)&&s.includes(q.topic)).length; if($('#ttInfo')) $('#ttInfo').textContent= s.length?`${s.length} chủ đề · ${n} câu`:'Chưa chọn chủ đề'; };
+  $$('#ttTopics input').forEach(i=>i.onchange=()=>{ i.closest('label').classList.toggle('pri', i.checked); st.ttTopics=ttSel(); persistSetup(); ttUpd(); }); ttUpd();
+  if ($('#ttGo')) $('#ttGo').onclick=()=>{ const n=+$('#ttN').value||6; const s=ttSel(); if(!s.length){ toast('Hãy chọn ít nhất 1 chủ đề (chương) em đã học'); return; } const pl=bank.filter(q=>q.type==='short'&&isTT(q)&&s.includes(q.topic)); const items=sortByLevel(pick(pl, n, S.setup.adaptive)).map(mkItem); if(!items.length){ toast('Chưa có câu trả lời ngắn toán thực tế ở lớp này'); return; } startQuiz({ grade:st.grade, subject:S.subj, src:st.src, topics:[...new Set(items.map(x=>x.q.topic))], name:`${SUB.name} ${st.grade} – Trả lời ngắn toán thực tế`, minutes: Math.round(n*7.5) }, items); };
   const syncTopics=()=>{ st.topics=$$('#topicList input:checked').map(i=>i.value); $$('#topicList .topic').forEach(l=>l.classList.toggle('on', l.querySelector('input').checked)); persistSetup(); updAvail(); };
   $$('#topicList input').forEach(i=>i.onchange=syncTopics);
   $('#selAll').onclick=()=>{ $$('#topicList input:not(:disabled)').forEach(i=>i.checked=true); syncTopics(); };
@@ -832,10 +835,13 @@ async function vSetup(){
   };
 }
 function ttCardHtml(bank, grade){
-  const n=bank.filter(q=>q.type==='short'&&isTT(q)).length;
-  return `<div class="card mb" style="border-color:#f2d9a8;background:#fffaf0"><div class="row between" style="gap:10px">
-    <div><h2 style="margin:0">🏗 Luyện riêng Trả lời ngắn – Toán thực tế</h2><div class="small muted">Phần III đề thi THPT chủ yếu là bài toán thực tế. Lớp ${grade} đang có <b>${n}</b> câu dạng này (mọi chủ đề).</div></div>
-    <div class="row" style="gap:6px"><select id="ttN" style="width:auto">${[4,6,8,10].map(k=>`<option value="${k}" ${k===6?'selected':''}>${k} câu</option>`).join('')}</select><button class="btn acc" id="ttGo" ${n?'':'disabled'}>Bắt đầu</button></div></div></div>`;
+  const all=bank.filter(q=>q.type==='short'&&isTT(q)); const cnt={}; all.forEach(q=>cnt[q.topic]=(cnt[q.topic]||0)+1);
+  const topics=allTopics(grade).filter(t=>cnt[t.key]);
+  const sel=(S.setup.ttTopics||[]).filter(k=>cnt[k]);
+  return `<div class="card mb" style="border-color:#f2d9a8;background:#fffaf0">
+    <h2 style="margin:0">🏗 Luyện riêng Trả lời ngắn – Toán thực tế</h2><div class="small muted">Phần III đề thi THPT chủ yếu là bài toán thực tế. Chọn các chương em đã học (lớp ${grade} đang có <b>${all.length}</b> câu dạng này).</div>
+    ${topics.length?`<div class="row mt" id="ttTopics" style="flex-wrap:wrap;gap:6px">${topics.map(t=>`<label class="chip ${sel.includes(t.key)?'pri':''}" style="cursor:pointer;padding:6px 10px;font-size:13px"><input type="checkbox" value="${t.key}" ${sel.includes(t.key)?'checked':''} style="margin-right:4px">${esc(t.name)} <span class="muted">(${cnt[t.key]})</span></label>`).join('')}</div>`:'<div class="small muted mt">Lớp này chưa có câu trả lời ngắn toán thực tế.</div>'}
+    <div class="row mt" style="gap:6px;justify-content:flex-end"><span class="small muted" id="ttInfo"></span><select id="ttN" style="width:auto">${[4,6,8,10].map(k=>`<option value="${k}" ${k===6?'selected':''}>${k} câu</option>`).join('')}</select><button class="btn acc" id="ttGo" ${all.length?'':'disabled'}>Bắt đầu</button></div></div>`;
 }
 function persistSetup(){ try{ localStorage.setItem('onthi-setup', JSON.stringify(S.setup)); }catch(e){} }
 
