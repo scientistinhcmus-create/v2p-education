@@ -388,6 +388,7 @@ const ROUTES = {
   'kiem-tra': { label:'Bài kiểm tra', fn:()=>vExams(), github:true },
   'lich-su': { label:'Lịch sử làm bài', fn:()=>vHistory() },
   'diem-yeu': { label:'Điểm yếu của tôi', fn:()=>vStats(S.uid, true) },
+  'video': { label:'🎬 Video bài giảng', fn:()=>vVideos(), github:true },
   'lop-hoc': { label:'Lớp học', fn:()=>vTeacher(), teacher:true },
   'ngan-hang': { label:'Ngân hàng câu hỏi', fn:()=>vBank(), teacher:true },
   'cau-truc': { label:'Cấu trúc đề', fn:()=>vBlueprints(), teacher:true },
@@ -1009,6 +1010,179 @@ function mergeStats(d, att){
   d.n=(d.n||0)+1; d.sum10=r2((d.sum10||0)+att.score10); d.last10=att.score10; d.best10=Math.max(d.best10||0, att.score10); d.lastAt=att.at;
   d.recent=[...(d.recent||[]).map(r=>Array.isArray(r)?{t:r[0],s:r[1]}:r), {t:att.at, s:att.score10}].slice(-40); // Firestore không cho mảng lồng mảng
   if (att.subject){ d.bySubj=d.bySubj||{}; const b=d.bySubj[att.subject]||(d.bySubj[att.subject]={n:0,sum10:0}); b.n++; b.sum10=r2(b.sum10+att.score10); }
+}
+
+/* ===================== VIDEO BÀI GIẢNG (đọc trực tiếp từ Google Sheet của thầy) ===================== */
+const VID_DEFAULT_SHEET='14oOvf_U6zywL-TnJKDKaGvZZ7noRk506RUf3ndXVPT8';
+const VSTATE={ tab:null, topic:'', q:'', order:'new', data:{}, tabs:null, cfg:null };
+const VSUBJ={ toan:'Toán', ly:'Vật lý', hoa:'Hóa học', anh:'Tiếng Anh', sinh:'Sinh học', khac:'Khác' };
+// Từ khóa nhận chủ đề từ tên bài (Toán). Thứ tự quan trọng: cụ thể trước, chung sau.
+const VKW = {
+  12:[ ['12-xacsuatdk',/xác suất có điều kiện|bayes|xác suất toàn phần/],
+       ['12-phantan',/phương sai|độ lệch chuẩn|khoảng biến thiên|tứ phân vị|phân tán|ghép nhóm/],
+       ['12-toadokg',/phương trình mặt phẳng|mặt phẳng|đường thẳng trong không gian|phương trình đường thẳng|mặt cầu|oxyz/],
+       ['12-tichphan',/nguyên hàm|tích phân|diện tích hình phẳng|khối tròn xoay/],
+       ['12-vectokg',/vec\s*t[ơo]|tọa độ|toạ độ|tích vô hướng|hệ trục/],
+       ['12-khaosat',/đồng biến|nghịch biến|đơn điệu|cực trị|giá trị lớn nhất|giá trị nhỏ nhất|gtln|gtnn|tiệm cận|khảo sát|đồ thị hàm|vẽ đồ thị|hàm bậc|phân thức|ứng dụng đạo hàm|đạo hàm|toán thực tế/] ],
+  11:[ ['11-dothi',/lý thuyết đồ thị|lí thuyết đồ thị|euler|hamilton|đường đi ngắn nhất/],
+       ['11-quytacxs',/quy tắc cộng|quy tắc nhân|biến cố|xác suất/],
+       ['11-mulog',/logarit|lôgarit|hàm số mũ|lũy thừa|luỹ thừa/],
+       ['11-gioihan',/giới hạn|liên tục/],
+       ['11-ghepnhom',/ghép nhóm|thống kê/],
+       ['11-dayso',/dãy số|cấp số/],
+       ['11-vuonggoc',/vuông góc|khoảng cách|góc giữa|thể tích|nhị diện/],
+       ['11-songsong',/giao tuyển|giao điểm|thiết diện|song song|hình học|không gian/],
+       ['11-luonggiac',/l[ưu]ợng giác|l[ưu]ơng giác|tập xác định|chu kì|chu kỳ|chẵn|lẻ/],
+       ['11-daoham',/đạo hàm/] ],
+  10:[ ['10-miennghiem',/miền nghiệm|tối ưu/], ['10-bpt',/bậc nhất hai ẩn/], ['10-menhde',/mệnh đề|tập hợp/], ['10-tamthuc',/tam thức|bất phương trình bậc hai/],
+       ['10-hamso2',/hàm số bậc hai|parabol|hàm số/], ['10-hethucluong',/hệ thức lượng|tam giác|định lí sin|định lí cos/], ['10-toadophang',/tọa độ|toạ độ|đường thẳng|đường tròn|elip|hypebol|parabol|conic/],
+       ['10-vecto',/vec\s*t[ơo]/], ['10-tohop',/tổ hợp|chỉnh hợp|hoán vị|nhị thức|đếm/], ['10-xacsuat',/xác suất/], ['10-thongke',/thống kê|số liệu/] ]
+};
+const VCHAP = { 12:['12-khaosat','12-vectokg','12-phantan','12-tichphan','12-toadokg','12-xacsuatdk'], 11:['11-luonggiac','11-dayso','11-ghepnhom','11-songsong','11-gioihan','11-mulog','11-vuonggoc','11-quytacxs','11-daoham'] };
+const VDE = /(?<!chuyên\s{0,2})(?<![\p{L}])(đề|kiểm tra|khảo sát chất lượng|giữa k[ìỳ]|cuối k[ìỳ]|thi thử|luyện đề)(?![\p{L}])/iu;
+function vGuessTab(name){
+  const n=name.toLowerCase(); const g=+(n.match(/\b(10|11|12)\b/)||[])[1]||12;
+  const sj=/toán/.test(n)?'toan':/\blý\b|vật lí|vật lý/.test(n)?'ly':/hóa|hoá/.test(n)?'hoa':/anh|english/.test(n)?'anh':/sinh/.test(n)?'sinh':'khac';
+  const label=(VSUBJ[sj]||name)+' '+g+(/luyện đề|đề thi/.test(n)?' – Luyện đề':'');
+  return { subject:sj, grade:g, label: sj==='khac'?name:label, exam:/luyện đề|đề thi|chữa đề/.test(n), hide:false };
+}
+function vTopicOf(title, tab, explicit){
+  if (tab.subject!=='toan') return explicit||'';
+  if (explicit){ const all=[10,11,12].flatMap(g=>allTopics(g,'toan')); const e=explicit.toLowerCase().trim(); const hit=all.find(t=>t.key===explicit||t.name.toLowerCase()===e)||all.find(t=>t.name.toLowerCase().includes(e)||e.includes(t.name.toLowerCase().split(',')[0])); return hit?hit.key:explicit; }
+  const s=title.toLowerCase(); let g=tab.grade;
+  const mg=s.match(/(lớp|toán)\s*(10|11|12)\b/); if (mg) g=+mg[2];
+  for (const [k,re] of (VKW[g]||[])) if (re.test(s)) return k;
+  const ch=s.match(/chương\s*(\d+)/); if (ch && VCHAP[g] && VCHAP[g][+ch[1]-1]) return VCHAP[g][+ch[1]-1];
+  return '';
+}
+function vTopicName(k){ if(!k) return 'Khác / ôn tập chung'; const g=topicGrade(k); if (g){ const t=allTopics(g,'toan').find(x=>x.key===k); if (t) return `${t.name} (lớp ${g})`; } return k; }
+function ytId(u){ const m=String(u||'').match(/(?:youtu\.be\/|v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/); return m?m[1]:''; }
+async function vLoadCfg(){
+  if (VSTATE.cfg) return VSTATE.cfg;
+  let c={ sheetId:VID_DEFAULT_SHEET, tabs:{} };
+  try{ const d=await S.db.doc('config/videos').get(); if (d.exists) c={...c, ...d.data()}; }catch(e){}
+  VSTATE.cfg=c; return c;
+}
+async function vLoadTabs(cfg){
+  const t=await fetch(`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/htmlview`).then(r=>r.text());
+  const tabs=[...t.matchAll(/\{name:\s*"([^"]+)",[^}]*?gid:\s*"(\d+)"/g)].map(m=>({ name:m[1].replace(/\\u([\da-f]{4})/gi,(_,x)=>String.fromCharCode(parseInt(x,16))), gid:m[2] }));
+  return tabs.map(x=>({...x, ...vGuessTab(x.name), ...(cfg.tabs[x.name]||{}) }));
+}
+async function vLoadTab(cfg, tab){
+  const url=`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/gviz/tq?tqx=out:json&headers=0&sheet=${encodeURIComponent(tab.name)}`;
+  const txt=await fetch(url).then(r=>r.text());
+  const js=JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}')+1));
+  const rows=(js.table.rows||[]).map(r=>(r.c||[]).map(c=>c? (c.f!=null? String(c.f) : (c.v!=null? String(c.v): '')) : ''));
+  // tìm dòng tiêu đề (có "tên bài" hoặc "link youtube")
+  let hi=rows.findIndex(r=>r.some(x=>/tên bài|link\s*youtube/i.test(x))); if (hi<0) hi=0;
+  const H=(rows[hi]||[]).map(x=>String(x).toLowerCase().trim());
+  const col=(re)=>H.findIndex(x=>re.test(x));
+  const cT=col(/tên bài|bài học|nội dung/), cY=col(/youtube|video/), cD=col(/ngày/), cDe=col(/link đề|^đề$|tài liệu/), cDa=col(/đáp án|lời giải/), cP=col(/người/), cTp=col(/^chủ đề|chuyên đề/), cL=col(/^loại/);
+  const items=[];
+  rows.slice(hi+1).forEach((r,ri)=>{
+    const rowNo=hi+ri+2; // số dòng thật trong Sheet (bỏ qua ô trống phía trên: gần đúng)
+    const title=String(r[cT]||'').trim();
+    const vids=[]; r.forEach((x,ci)=>{ const id=ytId(x); if (id){ let lab=''; if (ci!==cY){ const prev=String(r[ci-1]||'').trim(); if (prev && !ytId(prev) && ci-1!==cT) lab=prev; } vids.push({id, label:lab}); } });
+    if (!title && !vids.length) return;
+    const kindExplicit=cL>=0?String(r[cL]||''):'';
+    const exam = tab.exam || /chữa đề|luyện đề|đề/i.test(kindExplicit) || VDE.test(title);
+    const it={ n:items.length+1, row:rowNo, title, date:cD>=0?String(r[cD]||''):'', who:cP>=0?String(r[cP]||''):'', vids,
+      de: cDe>=0 && r[cDe] && !ytId(r[cDe]) ? String(r[cDe]) : '', da: cDa>=0 && r[cDa] && !ytId(r[cDa]) && !ytId(r[cDa+1]) ? String(r[cDa]) : '',
+      cDe, cDa, exam, cls:(title.match(/lớp\s*([AB])\b/i)||[])[1]||'' };
+    it.topic=vTopicOf(title, tab, cTp>=0?String(r[cTp]||'').trim():'');
+    items.push(it);
+  });
+  return items;
+}
+function vSeen(){ try{ return JSON.parse(localStorage.getItem('v2p-seen')||'{}'); }catch(e){ return {}; } }
+function vMarkSeen(id){ const s=vSeen(); s[id]=Date.now(); try{ localStorage.setItem('v2p-seen', JSON.stringify(s)); }catch(e){} }
+function vPlay(id, title){
+  vMarkSeen(id);
+  openModal(`<div class="row between"><b style="font-size:15px">${esc(title||'')}</b><button class="btn ghost sm" onclick="closeModal()">✕</button></div>
+    <div style="position:relative;padding-top:56.25%;margin-top:10px;background:#000;border-radius:10px;overflow:hidden"><iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <div class="row end mt"><a class="btn ghost sm" href="https://youtu.be/${id}" target="_blank" rel="noopener">Mở trên YouTube ↗</a></div>`, true);
+  const sp=$(`[data-seen="${id}"]`); if (sp) sp.hidden=false;
+}
+async function vVideos(){
+  const app=$('#app');
+  app.innerHTML=`<h1>🎬 Video bài giảng & chữa đề</h1><p class="sub">Video thầy/cô sửa bài trên lớp, tự cập nhật theo bảng record của trung tâm. Chọn chủ đề để xem đúng phần mình cần ôn.</p><div id="vBox"><div class="empty"><span class="spin"></span> Đang tải danh sách video…</div></div>`;
+  let cfg, tabs;
+  try{ cfg=await vLoadCfg(); tabs=VSTATE.tabs||(VSTATE.tabs=await vLoadTabs(cfg)); }
+  catch(e){ $('#vBox').innerHTML=`<div class="banner">Không đọc được bảng record. Hãy kiểm tra Google Sheet đang để chế độ "Bất kỳ ai có đường liên kết đều xem được".</div>`; return; }
+  const vis=tabs.filter(t=>!t.hide);
+  if (!vis.length){ $('#vBox').innerHTML='<div class="card empty">Chưa có danh sách video.</div>'; return; }
+  if (!VSTATE.tab || !vis.some(t=>t.name===VSTATE.tab)){
+    const myG=+((S.me&&S.me.className||'').match(/1[0-2]/)||[])[0]||0;
+    const pick=vis.find(t=>t.subject===S.subj && t.grade===myG && !t.exam) || vis.find(t=>t.subject===S.subj && !t.exam) || vis[0];
+    VSTATE.tab=pick.name;
+  }
+  await vRender();
+}
+async function vRender(){
+  const box=$('#vBox'); if(!box) return;
+  const cfg=VSTATE.cfg, tabs=VSTATE.tabs.filter(t=>!t.hide), tab=tabs.find(t=>t.name===VSTATE.tab);
+  if (!VSTATE.data[tab.name]){ box.innerHTML=`${vTabsHtml(tabs)}<div class="empty"><span class="spin"></span> Đang tải…</div>`; vBindTabs();
+    try{ VSTATE.data[tab.name]=await vLoadTab(cfg, tab); }catch(e){ box.innerHTML=`${vTabsHtml(tabs)}<div class="banner">Không tải được trang "${esc(tab.name)}" của bảng record.</div>`; vBindTabs(); return; } }
+  const all=VSTATE.data[tab.name].filter(it=>it.vids.length);
+  const seen=vSeen();
+  const cnt={}; all.forEach(it=>{ const k=it.topic||''; cnt[k]=(cnt[k]||0)+1; });
+  const nExam=all.filter(it=>it.exam).length;
+  const topicKeys=Object.keys(cnt).sort((a,b)=>(!a)-(!b) || (topicGrade(a)||0)-(topicGrade(b)||0) || a.localeCompare(b));
+  if (VSTATE.topic && !['__de','__none'].includes(VSTATE.topic) && !cnt[VSTATE.topic]) VSTATE.topic='';
+  let list=all.filter(it=> !VSTATE.topic || (VSTATE.topic==='__de'? it.exam : VSTATE.topic==='__none'? !it.topic : it.topic===VSTATE.topic));
+  if (VSTATE.q){ const q=VSTATE.q.toLowerCase(); list=list.filter(it=>(it.title+' '+it.date).toLowerCase().includes(q)); }
+  list = VSTATE.order==='new' ? list.slice().reverse() : list;
+  const sheetUrl=(it,c)=>`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit#gid=${tab.gid}`;
+  const card=it=>{ const done=it.vids.every(v=>seen[v.id]);
+    return `<div class="card mb" style="padding:12px 14px"><div class="row between" style="gap:8px;align-items:flex-start">
+      <div style="flex:1;min-width:0"><b>${esc(it.title||'(không tên)')}</b> ${done?'<span class="chip good">✓ Đã xem</span>':''}
+        <div class="small muted mt">${it.date?'📅 '+esc(it.date)+' · ':''}${it.who?esc(it.who)+' · ':''}${esc(tab.subject==='toan'?vTopicName(it.topic):'')}${it.cls?` · Lớp ${it.cls}`:''}${it.exam?' · <span class="chip warn">📝 Chữa đề</span>':''}</div>
+        ${it.de||it.da?`<div class="small mt">${it.de?`📄 <a href="${sheetUrl(it,it.cDe)}" target="_blank" rel="noopener" title="Mở bảng record, bấm vào tên file ở dòng này để tải">${esc(it.de)}</a>`:''}${it.de&&it.da?' · ':''}${it.da?`✅ <a href="${sheetUrl(it,it.cDa)}" target="_blank" rel="noopener" title="Mở bảng record, bấm vào tên file ở dòng này để tải">${esc(it.da)}</a>`:''}</div>`:''}</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title+(v.label?' – '+v.label:''))}">▶ ${esc(v.label|| (it.vids.length>1?'Phần '+(i+1):'Xem video'))}</button><span data-seen="${v.id}" hidden></span>`).join('')}</div></div></div>`; };
+  // Nhóm chữa đề: gom các phần / lớp A-B của cùng một đề
+  const grpKey=t=>t.toLowerCase().replace(/\(.*?\)/g,'').replace(/\b(phần|part)\s*\d+.*$/,'').replace(/\blớp\s*[ab]\b.*$/,'').replace(/phần còn lại.*$/,'').replace(/\s+/g,' ').trim();
+  let body='';
+  if (VSTATE.topic==='__de'){
+    const groups={}; list.forEach(it=>{ const k=grpKey(it.title)||it.title; (groups[k]=groups[k]||[]).push(it); });
+    body=Object.values(groups).map(g=>g.length===1?card(g[0]):`<div class="card mb" style="padding:12px 14px;border-color:#f2d9a8"><b>📝 ${esc(g[0].title.replace(/\s*(phần|lớp)\b.*$/i,'')||g[0].title)}</b> <span class="small muted">· ${g.length} video</span>
+      ${g.map(it=>`<div class="row between mt" style="gap:8px;border-top:1px dashed var(--line);padding-top:8px"><div class="small" style="flex:1;min-width:0">${esc(it.title)}${it.date?' · '+esc(it.date):''} ${it.vids.every(v=>seen[v.id])?'<span class="chip good">✓</span>':''}${it.de?` · 📄 <a href="${sheetUrl(it)}" target="_blank" rel="noopener">${esc(it.de)}</a>`:''}${it.da?` · ✅ <a href="${sheetUrl(it)}" target="_blank" rel="noopener">${esc(it.da)}</a>`:''}</div><div class="row" style="gap:6px">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title)}">▶ ${esc(v.label||(it.vids.length>1?'Phần '+(i+1):'Xem'))}</button>`).join('')}</div></div>`).join('')}</div>`).join('');
+  } else body=list.map(card).join('');
+  box.innerHTML=`${vTabsHtml(tabs)}
+    <div class="row mb" style="flex-wrap:wrap;gap:6px" id="vTopics">
+      <button class="btn sm ${!VSTATE.topic?'':'ghost'}" data-vt="">Tất cả (${all.length})</button>
+      ${nExam?`<button class="btn sm ${VSTATE.topic==='__de'?'':'ghost'}" data-vt="__de">📝 Chữa đề / ôn kiểm tra (${nExam})</button>`:''}
+      ${tab.subject==='toan'?topicKeys.map(k=>`<button class="btn sm ${(VSTATE.topic===k&&k)||(!k&&VSTATE.topic==='__none')?'':'ghost'}" data-vt="${k||'__none'}">${esc(k&&topicGrade(k)===tab.grade?vTopicName(k).replace(/ \(lớp \d+\)$/,''):vTopicName(k))} (${cnt[k]})</button>`).join(''):''}
+    </div>
+    <div class="row mb" style="gap:8px"><input type="text" id="vQ" placeholder="Tìm tên bài…" value="${esc(VSTATE.q)}" style="max-width:280px"><select id="vOrd" style="width:auto"><option value="new" ${VSTATE.order==='new'?'selected':''}>Mới nhất trước</option><option value="old" ${VSTATE.order!=='new'?'selected':''}>Theo thứ tự học</option></select><span class="small muted">${list.length} bài</span>
+      ${S.isTeacher&&S.isFull?'<button class="btn ghost sm" id="vCfg" style="margin-left:auto">⚙ Nguồn video</button>':''}<button class="btn ghost sm" id="vReload" title="Tải lại từ bảng record">↻</button></div>
+    ${body||'<div class="card empty">Chưa có video phù hợp.</div>'}
+    <p class="hint">Tài liệu PDF (đề, đáp án) nằm trong bảng record của trung tâm: bấm tên file để mở bảng, rồi bấm vào tên file ở đúng dòng bài học để xem/tải.</p>`;
+  vBindTabs();
+  $$('[data-vt]').forEach(b=>b.onclick=()=>{ VSTATE.topic=b.dataset.vt; vRender(); });
+  $('#vQ').onchange=e=>{ VSTATE.q=e.target.value; vRender(); };
+  $('#vOrd').onchange=e=>{ VSTATE.order=e.target.value; vRender(); };
+  $('#vReload').onclick=()=>{ delete VSTATE.data[tab.name]; VSTATE.tabs=null; VSTATE.cfg=null; vVideos(); };
+  if ($('#vCfg')) $('#vCfg').onclick=vCfgModal;
+  $$('[data-play]').forEach(b=>b.onclick=()=>{ vPlay(b.dataset.play, b.dataset.title); b.classList.remove('acc'); b.classList.add('ghost'); });
+}
+function vTabsHtml(tabs){ return `<div class="tabs mb" id="vTabs">${tabs.map(t=>`<button data-vtab="${esc(t.name)}" class="${t.name===VSTATE.tab?'on':''}">${esc(t.label)}</button>`).join('')}</div>`; }
+function vBindTabs(){ $$('[data-vtab]').forEach(b=>b.onclick=()=>{ VSTATE.tab=b.dataset.vtab; VSTATE.topic=''; VSTATE.q=''; vRender(); }); }
+function vCfgModal(){
+  const cfg=VSTATE.cfg, tabs=VSTATE.tabs;
+  openModal(`<h2>Nguồn video bài giảng</h2>
+    <label class="f">Link Google Sheet record (để chế độ "Bất kỳ ai có đường liên kết đều xem được")</label><input type="text" id="vcUrl" value="https://docs.google.com/spreadsheets/d/${esc(cfg.sheetId)}/edit">
+    <p class="hint">Mỗi trang (tab) trong Sheet là một mục. Cột cần có: <b>tên bài</b>, <b>Link youtube</b>; nên có <b>Ngày học</b>, <b>Link đề</b>, <b>Link đáp án</b>. Có thể thêm cột <b>Chủ đề</b> (ghi tên chủ đề như trên trang) để xếp bài chính xác, và cột <b>Loại</b> (ghi "Chữa đề") cho video sửa đề. Trang có chữ "luyện đề" trong tên sẽ được xếp toàn bộ vào mục Chữa đề.</p>
+    <table class="tbl mt"><tr><th>Trang trong Sheet</th><th>Tên hiển thị</th><th>Môn</th><th>Khối</th><th>Luyện đề</th><th>Ẩn</th></tr>
+    ${tabs.map((t,i)=>`<tr><td class="small">${esc(t.name)}</td><td><input type="text" data-vc="${i}" data-f="label" value="${esc(t.label)}" style="min-width:140px"></td>
+      <td><select data-vc="${i}" data-f="subject">${Object.entries(VSUBJ).map(([k,v])=>`<option value="${k}" ${t.subject===k?'selected':''}>${v}</option>`).join('')}</select></td>
+      <td><select data-vc="${i}" data-f="grade">${[10,11,12].map(g=>`<option ${t.grade===g?'selected':''}>${g}</option>`).join('')}</select></td>
+      <td style="text-align:center"><input type="checkbox" data-vc="${i}" data-f="exam" ${t.exam?'checked':''}></td><td style="text-align:center"><input type="checkbox" data-vc="${i}" data-f="hide" ${t.hide?'checked':''}></td></tr>`).join('')}</table>
+    <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Hủy</button><button class="btn" id="vcSave">Lưu</button></div>`, true);
+  $('#vcSave').onclick=async()=>{
+    const m=($('#vcUrl').value.match(/\/d\/([\w-]{20,})/)||[])[1]; if(!m){ toast('Link Google Sheet không hợp lệ'); return; }
+    const tcfg={}; tabs.forEach((t,i)=>{ const g=f=>$(`[data-vc="${i}"][data-f="${f}"]`); tcfg[t.name]={ label:g('label').value.trim()||t.name, subject:g('subject').value, grade:+g('grade').value, exam:g('exam').checked, hide:g('hide').checked }; });
+    try{ await withRetry(()=>S.db.doc('config/videos').set({ sheetId:m, tabs: m===cfg.sheetId?tcfg:{} , updatedAt:Date.now() })); closeModal(); toast('Đã lưu nguồn video'); VSTATE.cfg=null; VSTATE.tabs=null; VSTATE.data={}; vVideos(); }catch(e){ toast(errMsg(e)); }
+  };
 }
 
 /* ===================== BÀI KIỂM TRA (giao bài – hạn nộp – chấm điểm) ===================== */
