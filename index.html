@@ -1057,35 +1057,61 @@ function vTopicOf(title, tab, explicit){
 }
 function vTopicName(k){ if(!k) return 'Khác / ôn tập chung'; const g=topicGrade(k); if (g){ const t=allTopics(g,'toan').find(x=>x.key===k); if (t) return `${t.name} (lớp ${g})`; } return k; }
 function ytId(u){ const m=String(u||'').match(/(?:youtu\.be\/|v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/); return m?m[1]:''; }
+// Video: YouTube (id 11 ký tự) hoặc file Drive (khóa "d:<fileId>") – record Meet phát thẳng từ Drive
+function vidOf(u){ u=String(u||''); const y=ytId(u); if (y) return y; const d=u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]{20,})/); return d?'d:'+d[1]:''; }
+const V_HIDDEN_TAB=/^cài đặt record$/i, V_NEW_TAB=/^record mới$/i;
 async function vLoadCfg(){
   if (VSTATE.cfg) return VSTATE.cfg;
   let c={ sheetId:VID_DEFAULT_SHEET, tabs:{} };
   try{ const d=await S.db.doc('config/videos').get(); if (d.exists) c={...c, ...d.data()}; }catch(e){}
-  VSTATE.cfg=c; return c;
+  VSTATE.cfg=c; VSTATE.api=null; return c;
+}
+// Nguồn API (Apps Script của thầy): trả về toàn bộ bảng + link thật (kể cả chip file PDF trên Drive)
+async function vApi(cfg){
+  if (!cfg.api) return null;
+  if (VSTATE.api) return VSTATE.api;
+  try{ const j=await fetch(cfg.api,{redirect:'follow'}).then(r=>r.json()); if (j&&j.ok&&Array.isArray(j.tabs)) return (VSTATE.api=j); }catch(e){ console.warn('video api',e); }
+  return null;
+}
+function vTabFlags(x, cfg){
+  const t={...x, ...vGuessTab(x.name), ...(cfg.tabs[x.name]||{}) };
+  if (V_HIDDEN_TAB.test(x.name.trim())) t.hide=true;
+  if (V_NEW_TAB.test(x.name.trim())){ t.label=t.label===x.name||!cfg.tabs[x.name]?'🆕 Record mới (chưa xếp)':t.label; t.newRec=true; if (!(S.isTeacher&&S.isFull)) t.hide=true; }
+  return t;
 }
 async function vLoadTabs(cfg){
+  const api=await vApi(cfg);
+  if (api) return api.tabs.map(x=>vTabFlags({name:x.name,gid:String(x.gid)}, cfg));
   const t=await fetch(`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/htmlview`).then(r=>r.text());
   const tabs=[...t.matchAll(/\{name:\s*"([^"]+)",[^}]*?gid:\s*"(\d+)"/g)].map(m=>({ name:m[1].replace(/\\u([\da-f]{4})/gi,(_,x)=>String.fromCharCode(parseInt(x,16))), gid:m[2] }));
-  return tabs.map(x=>({...x, ...vGuessTab(x.name), ...(cfg.tabs[x.name]||{}) }));
+  return tabs.map(x=>vTabFlags(x, cfg));
 }
 async function vLoadTab(cfg, tab){
-  const txt=await fetch(`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/export?format=csv&gid=${tab.gid}`).then(r=>{ if(!r.ok) throw new Error('csv '+r.status); return r.text(); });
-  const rows=parseCSV(txt);
+  let rows, links=null;
+  const api=VSTATE.api && VSTATE.api.tabs.find(x=>x.name===tab.name);
+  if (api){ rows=api.rows||[]; links=api.links||null; }
+  else { const txt=await fetch(`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/export?format=csv&gid=${tab.gid}`).then(r=>{ if(!r.ok) throw new Error('csv '+r.status); return r.text(); });
+    rows=parseCSV(txt); }
+  const L=(ri,ci)=> (links && links[ri] && links[ri][ci]) || '';
   // tìm dòng tiêu đề (có "tên bài" hoặc "link youtube")
   let hi=rows.findIndex(r=>r.some(x=>/tên bài|link\s*youtube/i.test(x))); if (hi<0) hi=0;
   const H=(rows[hi]||[]).map(x=>String(x).toLowerCase().trim());
   const col=(re)=>H.findIndex(x=>re.test(x));
   const cT=col(/tên bài|bài học|nội dung/), cY=col(/youtube|video/), cD=col(/ngày/), cDe=col(/link đề|^đề$|tài liệu/), cDa=col(/đáp án|lời giải/), cP=col(/người/), cTp=col(/^chủ đề|chuyên đề/), cL=col(/^loại/);
   const items=[];
-  rows.slice(hi+1).forEach((r,ri)=>{
-    const rowNo=hi+ri+2; // số dòng thật trong Sheet (bỏ qua ô trống phía trên: gần đúng)
+  rows.slice(hi+1).forEach((r,k)=>{
+    const ri=hi+1+k, rowNo=ri+1;
     const title=String(r[cT]||'').trim();
-    const vids=[]; r.forEach((x,ci)=>{ const id=ytId(x); if (id){ let lab=''; if (ci!==cY){ const prev=String(r[ci-1]||'').trim(); if (prev && !ytId(prev) && ci-1!==cT) lab=prev; } vids.push({id, label:lab}); } });
+    // YouTube ở bất kỳ cột nào; file Drive chỉ tính là video khi nằm ở cột video (hoặc tên file là .mp4…) – tránh nhầm file PDF đề/đáp án
+    const isVid=(ci)=>{ const t=String(r[ci]||''), u=L(ri,ci); const y=ytId(t)||ytId(u); if (y) return y;
+      const d=vidOf(u)||vidOf(t); if (!d) return ''; return (ci===cY || /\.(mp4|mov|webm|mkv|m4v)\s*$/i.test(t)) ? d : ''; };
+    const vids=[]; r.forEach((x,ci)=>{ const id=isVid(ci); if (id){ let lab=''; if (ci!==cY){ const prev=String(r[ci-1]||'').trim(); if (prev && !isVid(ci-1) && ci-1!==cT) lab=prev; } if (!vids.some(v=>v.id===id)) vids.push({id, label:lab}); } });
     if (!title && !vids.length) return;
     const kindExplicit=cL>=0?String(r[cL]||''):'';
     const exam = tab.exam || /chữa đề|luyện đề|đề/i.test(kindExplicit) || VDE.test(title);
     const it={ n:items.length+1, row:rowNo, title, date:cD>=0?String(r[cD]||''):'', who:cP>=0?String(r[cP]||''):'', vids,
-      de: cDe>=0 && r[cDe] && !ytId(r[cDe]) ? String(r[cDe]) : '', da: cDa>=0 && r[cDa] && !ytId(r[cDa]) && !ytId(r[cDa+1]) ? String(r[cDa]) : '',
+      de: cDe>=0 && r[cDe] && !isVid(cDe) ? String(r[cDe]) : '', da: cDa>=0 && r[cDa] && !isVid(cDa) && !isVid(cDa+1) ? String(r[cDa]) : '',
+      deUrl: cDe>=0 ? (L(ri,cDe) || (/^https?:/.test(r[cDe]||'')?r[cDe]:'')) : '', daUrl: cDa>=0 ? (L(ri,cDa) || (/^https?:/.test(r[cDa]||'')?r[cDa]:'')) : '',
       cDe, cDa, exam, cls:(title.match(/lớp\s*([AB])\b/i)||[])[1]||'' };
     it.topic=vTopicOf(title, tab, cTp>=0?String(r[cTp]||'').trim():'');
     items.push(it);
@@ -1100,10 +1126,14 @@ function vSeen(){ try{ return JSON.parse(localStorage.getItem('v2p-seen')||'{}')
 function vMarkSeen(id){ const s=vSeen(); s[id]=Date.now(); try{ localStorage.setItem('v2p-seen', JSON.stringify(s)); }catch(e){} }
 function vPlay(id, title){
   vMarkSeen(id);
+  const dr=id.startsWith('d:')?id.slice(2):'';
+  const src=dr?`https://drive.google.com/file/d/${dr}/preview`:`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
+  const out=dr?`https://drive.google.com/file/d/${dr}/view`:`https://youtu.be/${id}`;
   openModal(`<div class="row between"><b style="font-size:15px">${esc(title||'')}</b><button class="btn ghost sm" onclick="closeModal()">✕</button></div>
-    <div style="position:relative;padding-top:56.25%;margin-top:10px;background:#000;border-radius:10px;overflow:hidden"><iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
-    <div class="row end mt"><a class="btn ghost sm" href="https://youtu.be/${id}" target="_blank" rel="noopener">Mở trên YouTube ↗</a></div>`, true);
-  const sp=$(`[data-seen="${id}"]`); if (sp) sp.hidden=false;
+    <div style="position:relative;padding-top:56.25%;margin-top:10px;background:#000;border-radius:10px;overflow:hidden"><iframe src="${src}" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    ${dr?'<p class="hint">Video record buổi học phát từ Google Drive. Nếu báo "đang xử lý" thì video vừa được tải lên, thử lại sau ít phút.</p>':''}
+    <div class="row end mt"><a class="btn ghost sm" href="${out}" target="_blank" rel="noopener">${dr?'Mở trên Google Drive ↗':'Mở trên YouTube ↗'}</a></div>`, true);
+  const sp=$(`[data-seen="${CSS.escape(id)}"]`); if (sp) sp.hidden=false;
 }
 async function vVideos(){
   const app=$('#app');
@@ -1139,7 +1169,7 @@ async function vRender(){
     return `<div class="card mb" style="padding:12px 14px"><div class="row between" style="gap:8px;align-items:flex-start">
       <div style="flex:1;min-width:0"><b>${esc(it.title||'(không tên)')}</b> ${done?'<span class="chip good">✓ Đã xem</span>':''}
         <div class="small muted mt">${it.date?'📅 '+esc(it.date)+' · ':''}${it.who?esc(it.who)+' · ':''}${esc(tab.subject==='toan'?vTopicName(it.topic):'')}${it.cls?` · Lớp ${it.cls}`:''}${it.exam?' · <span class="chip warn">📝 Chữa đề</span>':''}</div>
-        ${it.de||it.da?`<div class="small mt">${it.de?`📄 <a href="${sheetUrl(it,it.cDe)}" target="_blank" rel="noopener" title="Mở bảng record, bấm vào tên file ở dòng này để tải">${esc(it.de)}</a>`:''}${it.de&&it.da?' · ':''}${it.da?`✅ <a href="${sheetUrl(it,it.cDa)}" target="_blank" rel="noopener" title="Mở bảng record, bấm vào tên file ở dòng này để tải">${esc(it.da)}</a>`:''}</div>`:''}</div>
+        ${it.de||it.da?`<div class="small mt">${it.de?`📄 <a href="${esc(it.deUrl||sheetUrl(it,it.cDe))}" target="_blank" rel="noopener" title="${it.deUrl?'Mở file đề':'Mở bảng record, bấm vào tên file ở dòng này để tải'}">${esc(it.de)}</a>`:''}${it.de&&it.da?' · ':''}${it.da?`✅ <a href="${esc(it.daUrl||sheetUrl(it,it.cDa))}" target="_blank" rel="noopener" title="${it.daUrl?'Mở file đáp án':'Mở bảng record, bấm vào tên file ở dòng này để tải'}">${esc(it.da)}</a>`:''}</div>`:''}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title+(v.label?' – '+v.label:''))}">▶ ${esc(v.label|| (it.vids.length>1?'Phần '+(i+1):'Xem video'))}</button><span data-seen="${v.id}" hidden></span>`).join('')}</div></div></div>`; };
   // Nhóm chữa đề: gom các phần / lớp A-B của cùng một đề
   const grpKey=t=>t.toLowerCase().replace(/\(.*?\)/g,'').replace(/\b(phần|part)\s*\d+.*$/,'').replace(/\blớp\s*[ab]\b.*$/,'').replace(/phần còn lại.*$/,'').replace(/\s+/g,' ').trim();
@@ -1147,7 +1177,7 @@ async function vRender(){
   if (VSTATE.topic==='__de'){
     const groups={}; list.forEach(it=>{ const k=grpKey(it.title)||it.title; (groups[k]=groups[k]||[]).push(it); });
     body=Object.values(groups).map(g=>g.length===1?card(g[0]):`<div class="card mb" style="padding:12px 14px;border-color:#f2d9a8"><b>📝 ${esc(g[0].title.replace(/\s*(phần|lớp)\b.*$/i,'')||g[0].title)}</b> <span class="small muted">· ${g.length} video</span>
-      ${g.map(it=>`<div class="row between mt" style="gap:8px;border-top:1px dashed var(--line);padding-top:8px"><div class="small" style="flex:1;min-width:0">${esc(it.title)}${it.date?' · '+esc(it.date):''} ${it.vids.every(v=>seen[v.id])?'<span class="chip good">✓</span>':''}${it.de?` · 📄 <a href="${sheetUrl(it)}" target="_blank" rel="noopener">${esc(it.de)}</a>`:''}${it.da?` · ✅ <a href="${sheetUrl(it)}" target="_blank" rel="noopener">${esc(it.da)}</a>`:''}</div><div class="row" style="gap:6px">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title)}">▶ ${esc(v.label||(it.vids.length>1?'Phần '+(i+1):'Xem'))}</button>`).join('')}</div></div>`).join('')}</div>`).join('');
+      ${g.map(it=>`<div class="row between mt" style="gap:8px;border-top:1px dashed var(--line);padding-top:8px"><div class="small" style="flex:1;min-width:0">${esc(it.title)}${it.date?' · '+esc(it.date):''} ${it.vids.every(v=>seen[v.id])?'<span class="chip good">✓</span>':''}${it.de?` · 📄 <a href="${esc(it.deUrl||sheetUrl(it))}" target="_blank" rel="noopener">${esc(it.de)}</a>`:''}${it.da?` · ✅ <a href="${esc(it.daUrl||sheetUrl(it))}" target="_blank" rel="noopener">${esc(it.da)}</a>`:''}</div><div class="row" style="gap:6px">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title)}">▶ ${esc(v.label||(it.vids.length>1?'Phần '+(i+1):'Xem'))}</button>`).join('')}</div></div>`).join('')}</div>`).join('');
   } else body=list.map(card).join('');
   box.innerHTML=`${vTabsHtml(tabs)}
     <div class="row mb" style="flex-wrap:wrap;gap:6px" id="vTopics">
@@ -1158,12 +1188,13 @@ async function vRender(){
     <div class="row mb" style="gap:8px"><input type="text" id="vQ" placeholder="Tìm tên bài…" value="${esc(VSTATE.q)}" style="max-width:280px"><select id="vOrd" style="width:auto"><option value="new" ${VSTATE.order==='new'?'selected':''}>Mới nhất trước</option><option value="old" ${VSTATE.order!=='new'?'selected':''}>Theo thứ tự học</option></select><span class="small muted">${list.length} bài</span>
       ${S.isTeacher&&S.isFull?'<button class="btn ghost sm" id="vCfg" style="margin-left:auto">⚙ Nguồn video</button>':''}<button class="btn ghost sm" id="vReload" title="Tải lại từ bảng record">↻</button></div>
     ${body||'<div class="card empty">Chưa có video phù hợp.</div>'}
-    <p class="hint">Tài liệu PDF (đề, đáp án) nằm trong bảng record của trung tâm: bấm tên file để mở bảng, rồi bấm vào tên file ở đúng dòng bài học để xem/tải.</p>`;
+    ${tab.newRec?'<div class="banner">Đây là các record Meet mới được tự thêm (chỉ giáo viên thấy). Thầy/cô đặt tên bài và chuyển dòng sang trang đúng môn/khối, hoặc ghi mã Meet vào trang "Cài đặt record" để lần sau tự xếp.</div>':''}
+    ${VSTATE.api?'':'<p class="hint">Tài liệu PDF (đề, đáp án) nằm trong bảng record của trung tâm: bấm tên file để mở bảng, rồi bấm vào tên file ở đúng dòng bài học để xem/tải.</p>'}`;
   vBindTabs();
   $$('[data-vt]').forEach(b=>b.onclick=()=>{ VSTATE.topic=b.dataset.vt; vRender(); });
   $('#vQ').onchange=e=>{ VSTATE.q=e.target.value; vRender(); };
   $('#vOrd').onchange=e=>{ VSTATE.order=e.target.value; vRender(); };
-  $('#vReload').onclick=()=>{ delete VSTATE.data[tab.name]; VSTATE.tabs=null; VSTATE.cfg=null; vVideos(); };
+  $('#vReload').onclick=()=>{ VSTATE.data={}; VSTATE.tabs=null; VSTATE.cfg=null; VSTATE.api=null; vVideos(); };
   if ($('#vCfg')) $('#vCfg').onclick=vCfgModal;
   $$('[data-play]').forEach(b=>b.onclick=()=>{ vPlay(b.dataset.play, b.dataset.title); b.classList.remove('acc'); b.classList.add('ghost'); });
 }
@@ -1173,6 +1204,7 @@ function vCfgModal(){
   const cfg=VSTATE.cfg, tabs=VSTATE.tabs;
   openModal(`<h2>Nguồn video bài giảng</h2>
     <label class="f">Link Google Sheet record (để chế độ "Bất kỳ ai có đường liên kết đều xem được")</label><input type="text" id="vcUrl" value="https://docs.google.com/spreadsheets/d/${esc(cfg.sheetId)}/edit">
+    <label class="f mt">Link Apps Script tự động (Web app …/exec) – để mở thẳng file PDF và tự nhận record Meet</label><input type="text" id="vcApi" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(cfg.api||'')}">
     <p class="hint">Mỗi trang (tab) trong Sheet là một mục. Cột cần có: <b>tên bài</b>, <b>Link youtube</b>; nên có <b>Ngày học</b>, <b>Link đề</b>, <b>Link đáp án</b>. Có thể thêm cột <b>Chủ đề</b> (ghi tên chủ đề như trên trang) để xếp bài chính xác, và cột <b>Loại</b> (ghi "Chữa đề") cho video sửa đề. Trang có chữ "luyện đề" trong tên sẽ được xếp toàn bộ vào mục Chữa đề.</p>
     <table class="tbl mt"><tr><th>Trang trong Sheet</th><th>Tên hiển thị</th><th>Môn</th><th>Khối</th><th>Luyện đề</th><th>Ẩn</th></tr>
     ${tabs.map((t,i)=>`<tr><td class="small">${esc(t.name)}</td><td><input type="text" data-vc="${i}" data-f="label" value="${esc(t.label)}" style="min-width:140px"></td>
@@ -1183,7 +1215,8 @@ function vCfgModal(){
   $('#vcSave').onclick=async()=>{
     const m=($('#vcUrl').value.match(/\/d\/([\w-]{20,})/)||[])[1]; if(!m){ toast('Link Google Sheet không hợp lệ'); return; }
     const tcfg={}; tabs.forEach((t,i)=>{ const g=f=>$(`[data-vc="${i}"][data-f="${f}"]`); tcfg[t.name]={ label:g('label').value.trim()||t.name, subject:g('subject').value, grade:+g('grade').value, exam:g('exam').checked, hide:g('hide').checked }; });
-    try{ await withRetry(()=>S.db.doc('config/videos').set({ sheetId:m, tabs: m===cfg.sheetId?tcfg:{} , updatedAt:Date.now() })); closeModal(); toast('Đã lưu nguồn video'); VSTATE.cfg=null; VSTATE.tabs=null; VSTATE.data={}; vVideos(); }catch(e){ toast(errMsg(e)); }
+    const api=$('#vcApi').value.trim(); if (api && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(api)){ toast('Link Apps Script phải có dạng https://script.google.com/macros/s/…/exec'); return; }
+    try{ await withRetry(()=>S.db.doc('config/videos').set({ sheetId:m, api, tabs: m===cfg.sheetId?tcfg:{} , updatedAt:Date.now() })); closeModal(); toast('Đã lưu nguồn video'); VSTATE.cfg=null; VSTATE.tabs=null; VSTATE.data={}; vVideos(); }catch(e){ toast(errMsg(e)); }
   };
 }
 
