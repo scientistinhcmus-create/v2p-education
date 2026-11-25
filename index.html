@@ -1155,13 +1155,18 @@ async function vRender(){
   const cfg=VSTATE.cfg, tabs=VSTATE.tabs.filter(t=>!t.hide), tab=tabs.find(t=>t.name===VSTATE.tab);
   if (!VSTATE.data[tab.name]){ box.innerHTML=`${vTabsHtml(tabs)}<div class="empty"><span class="spin"></span> Đang tải…</div>`; vBindTabs();
     try{ VSTATE.data[tab.name]=await vLoadTab(cfg, tab); }catch(e){ box.innerHTML=`${vTabsHtml(tabs)}<div class="banner">Không tải được trang "${esc(tab.name)}" của bảng record.</div>`; vBindTabs(); return; } }
-  const all=VSTATE.data[tab.name].filter(it=>it.vids.length);
+  const hid=cfg.hidden||{}, canHide=S.isTeacher&&S.isFull;
+  const raw=VSTATE.data[tab.name].filter(it=>it.vids.length);
+  // video thầy cô đã ẩn: học sinh không thấy; giáo viên xem lại ở mục "Đã ẩn"
+  const hiddenItems=raw.filter(it=>it.vids.some(v=>hid[v.id])).map(it=>({...it, vids:it.vids.filter(v=>hid[v.id]), hiddenView:true}));
+  const all=raw.map(it=>({...it, vids:it.vids.filter(v=>!hid[v.id])})).filter(it=>it.vids.length);
+  if (VSTATE.topic==='__hid' && (!canHide || !hiddenItems.length)) VSTATE.topic='';
   const seen=vSeen();
   const cnt={}; all.forEach(it=>{ const k=it.topic||''; cnt[k]=(cnt[k]||0)+1; });
   const nExam=all.filter(it=>it.exam).length;
   const topicKeys=Object.keys(cnt).sort((a,b)=>(!a)-(!b) || (topicGrade(a)||0)-(topicGrade(b)||0) || a.localeCompare(b));
   if (VSTATE.topic && !['__de','__none'].includes(VSTATE.topic) && !cnt[VSTATE.topic]) VSTATE.topic='';
-  let list=all.filter(it=> !VSTATE.topic || (VSTATE.topic==='__de'? it.exam : VSTATE.topic==='__none'? !it.topic : it.topic===VSTATE.topic));
+  let list=VSTATE.topic==='__hid' ? hiddenItems : all.filter(it=> !VSTATE.topic || (VSTATE.topic==='__de'? it.exam : VSTATE.topic==='__none'? !it.topic : it.topic===VSTATE.topic));
   if (VSTATE.q){ const q=VSTATE.q.toLowerCase(); list=list.filter(it=>(it.title+' '+it.date).toLowerCase().includes(q)); }
   list = VSTATE.order==='new' ? list.slice().reverse() : list;
   const sheetUrl=(it,c)=>`https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit#gid=${tab.gid}`;
@@ -1170,19 +1175,21 @@ async function vRender(){
       <div style="flex:1;min-width:0"><b>${esc(it.title||'(không tên)')}</b> ${done?'<span class="chip good">✓ Đã xem</span>':''}
         <div class="small muted mt">${it.date?'📅 '+esc(it.date)+' · ':''}${it.who?esc(it.who)+' · ':''}${esc(tab.subject==='toan'?vTopicName(it.topic):'')}${it.cls?` · Lớp ${it.cls}`:''}${it.exam?' · <span class="chip warn">📝 Chữa đề</span>':''}</div>
         ${it.de||it.da?`<div class="small mt">${it.de?`📄 <a href="${esc(it.deUrl||sheetUrl(it,it.cDe))}" target="_blank" rel="noopener" title="${it.deUrl?'Mở file đề':'Mở bảng record, bấm vào tên file ở dòng này để tải'}">${esc(it.de)}</a>`:''}${it.de&&it.da?' · ':''}${it.da?`✅ <a href="${esc(it.daUrl||sheetUrl(it,it.cDa))}" target="_blank" rel="noopener" title="${it.daUrl?'Mở file đáp án':'Mở bảng record, bấm vào tên file ở dòng này để tải'}">${esc(it.da)}</a>`:''}</div>`:''}</div>
-      <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title+(v.label?' – '+v.label:''))}">▶ ${esc(v.label|| (it.vids.length>1?'Phần '+(i+1):'Xem video'))}</button><span data-seen="${v.id}" hidden></span>`).join('')}</div></div></div>`; };
+      <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title+(v.label?' – '+v.label:''))}">▶ ${esc(v.label|| (it.vids.length>1?'Phần '+(i+1):'Xem video'))}</button><span data-seen="${v.id}" hidden></span>${vHideBtn(v,it)}`).join('')}</div></div></div>`; };
+  const vHideBtn=(v,it)=> !canHide ? '' : it.hiddenView ? `<button class="btn sm" data-unhide="${esc(v.id)}" title="Cho học sinh xem lại video này">↩ Hiện lại</button>` : `<button class="btn ghost sm" data-hide="${esc(v.id)}" data-ht="${esc(it.title)}" title="Ẩn video này khỏi trang (học sinh không thấy nữa). Không xóa file trên Drive/YouTube.">🗑</button>`;
   // Nhóm chữa đề: gom các phần / lớp A-B của cùng một đề
   const grpKey=t=>t.toLowerCase().replace(/\(.*?\)/g,'').replace(/\b(phần|part)\s*\d+.*$/,'').replace(/\blớp\s*[ab]\b.*$/,'').replace(/phần còn lại.*$/,'').replace(/\s+/g,' ').trim();
   let body='';
   if (VSTATE.topic==='__de'){
     const groups={}; list.forEach(it=>{ const k=grpKey(it.title)||it.title; (groups[k]=groups[k]||[]).push(it); });
     body=Object.values(groups).map(g=>g.length===1?card(g[0]):`<div class="card mb" style="padding:12px 14px;border-color:#f2d9a8"><b>📝 ${esc(g[0].title.replace(/\s*(phần|lớp)\b.*$/i,'')||g[0].title)}</b> <span class="small muted">· ${g.length} video</span>
-      ${g.map(it=>`<div class="row between mt" style="gap:8px;border-top:1px dashed var(--line);padding-top:8px"><div class="small" style="flex:1;min-width:0">${esc(it.title)}${it.date?' · '+esc(it.date):''} ${it.vids.every(v=>seen[v.id])?'<span class="chip good">✓</span>':''}${it.de?` · 📄 <a href="${esc(it.deUrl||sheetUrl(it))}" target="_blank" rel="noopener">${esc(it.de)}</a>`:''}${it.da?` · ✅ <a href="${esc(it.daUrl||sheetUrl(it))}" target="_blank" rel="noopener">${esc(it.da)}</a>`:''}</div><div class="row" style="gap:6px">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title)}">▶ ${esc(v.label||(it.vids.length>1?'Phần '+(i+1):'Xem'))}</button>`).join('')}</div></div>`).join('')}</div>`).join('');
+      ${g.map(it=>`<div class="row between mt" style="gap:8px;border-top:1px dashed var(--line);padding-top:8px"><div class="small" style="flex:1;min-width:0">${esc(it.title)}${it.date?' · '+esc(it.date):''} ${it.vids.every(v=>seen[v.id])?'<span class="chip good">✓</span>':''}${it.de?` · 📄 <a href="${esc(it.deUrl||sheetUrl(it))}" target="_blank" rel="noopener">${esc(it.de)}</a>`:''}${it.da?` · ✅ <a href="${esc(it.daUrl||sheetUrl(it))}" target="_blank" rel="noopener">${esc(it.da)}</a>`:''}</div><div class="row" style="gap:6px">${it.vids.map((v,i)=>`<button class="btn ${seen[v.id]?'ghost':'acc'} sm" data-play="${v.id}" data-title="${esc(it.title)}">▶ ${esc(v.label||(it.vids.length>1?'Phần '+(i+1):'Xem'))}</button>${vHideBtn(v,it)}`).join('')}</div></div>`).join('')}</div>`).join('');
   } else body=list.map(card).join('');
   box.innerHTML=`${vTabsHtml(tabs)}
     <div class="row mb" style="flex-wrap:wrap;gap:6px" id="vTopics">
       <button class="btn sm ${!VSTATE.topic?'':'ghost'}" data-vt="">Tất cả (${all.length})</button>
       ${nExam?`<button class="btn sm ${VSTATE.topic==='__de'?'':'ghost'}" data-vt="__de">📝 Chữa đề / ôn kiểm tra (${nExam})</button>`:''}
+      ${canHide&&hiddenItems.length?`<button class="btn sm ${VSTATE.topic==='__hid'?'':'ghost'}" data-vt="__hid" title="Video đã ẩn khỏi học sinh">🗑 Đã ẩn (${hiddenItems.length})</button>`:''}
       ${tab.subject==='toan'?topicKeys.map(k=>`<button class="btn sm ${(VSTATE.topic===k&&k)||(!k&&VSTATE.topic==='__none')?'':'ghost'}" data-vt="${k||'__none'}">${esc(k&&topicGrade(k)===tab.grade?vTopicName(k).replace(/ \(lớp \d+\)$/,''):vTopicName(k))} (${cnt[k]})</button>`).join(''):''}
     </div>
     <div class="row mb" style="gap:8px"><input type="text" id="vQ" placeholder="Tìm tên bài…" value="${esc(VSTATE.q)}" style="max-width:280px"><select id="vOrd" style="width:auto"><option value="new" ${VSTATE.order==='new'?'selected':''}>Mới nhất trước</option><option value="old" ${VSTATE.order!=='new'?'selected':''}>Theo thứ tự học</option></select><span class="small muted">${list.length} bài</span>
@@ -1197,6 +1204,20 @@ async function vRender(){
   $('#vReload').onclick=()=>{ VSTATE.data={}; VSTATE.tabs=null; VSTATE.cfg=null; VSTATE.api=null; vVideos(); };
   if ($('#vCfg')) $('#vCfg').onclick=vCfgModal;
   $$('[data-play]').forEach(b=>b.onclick=()=>{ vPlay(b.dataset.play, b.dataset.title); b.classList.remove('acc'); b.classList.add('ghost'); });
+  $$('[data-hide]').forEach(b=>b.onclick=()=>vSetHidden(b.dataset.hide, true));
+  $$('[data-unhide]').forEach(b=>b.onclick=()=>vSetHidden(b.dataset.unhide, false));
+}
+async function vSetHidden(id, on){
+  const cfg=VSTATE.cfg; cfg.hidden=cfg.hidden||{};
+  const prev=cfg.hidden[id];
+  if (on) cfg.hidden[id]=Date.now(); else delete cfg.hidden[id];
+  vRender();
+  try{
+    const ref=S.db.doc('config/videos'), fp=new firebase.firestore.FieldPath('hidden', id);
+    if (on) await withRetry(()=>ref.set({ hidden:{ [id]:cfg.hidden[id] } }, {merge:true}));
+    else await withRetry(()=>ref.update(fp, firebase.firestore.FieldValue.delete()));
+    toast(on?'Đã ẩn video khỏi trang. Xem lại ở mục "🗑 Đã ẩn" nếu muốn hiện lại.':'Đã hiện lại video cho học sinh');
+  }catch(e){ if (on) delete cfg.hidden[id]; else cfg.hidden[id]=prev; vRender(); toast(errMsg(e)); }
 }
 function vTabsHtml(tabs){ return `<div class="tabs mb" id="vTabs">${tabs.map(t=>`<button data-vtab="${esc(t.name)}" class="${t.name===VSTATE.tab?'on':''}">${esc(t.label)}</button>`).join('')}</div>`; }
 function vBindTabs(){ $$('[data-vtab]').forEach(b=>b.onclick=()=>{ VSTATE.tab=b.dataset.vtab; VSTATE.topic=''; VSTATE.q=''; vRender(); }); }
@@ -1216,7 +1237,7 @@ function vCfgModal(){
     const m=($('#vcUrl').value.match(/\/d\/([\w-]{20,})/)||[])[1]; if(!m){ toast('Link Google Sheet không hợp lệ'); return; }
     const tcfg={}; tabs.forEach((t,i)=>{ const g=f=>$(`[data-vc="${i}"][data-f="${f}"]`); tcfg[t.name]={ label:g('label').value.trim()||t.name, subject:g('subject').value, grade:+g('grade').value, exam:g('exam').checked, hide:g('hide').checked }; });
     const api=$('#vcApi').value.trim(); if (api && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(api)){ toast('Link Apps Script phải có dạng https://script.google.com/macros/s/…/exec'); return; }
-    try{ await withRetry(()=>S.db.doc('config/videos').set({ sheetId:m, api, tabs: m===cfg.sheetId?tcfg:{} , updatedAt:Date.now() })); closeModal(); toast('Đã lưu nguồn video'); VSTATE.cfg=null; VSTATE.tabs=null; VSTATE.data={}; vVideos(); }catch(e){ toast(errMsg(e)); }
+    try{ await withRetry(()=>S.db.doc('config/videos').set({ sheetId:m, api, tabs: m===cfg.sheetId?tcfg:{}, hidden: cfg.hidden||{}, updatedAt:Date.now() })); closeModal(); toast('Đã lưu nguồn video'); VSTATE.cfg=null; VSTATE.tabs=null; VSTATE.data={}; vVideos(); }catch(e){ toast(errMsg(e)); }
   };
 }
 
