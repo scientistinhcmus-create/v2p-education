@@ -87,10 +87,10 @@ service cloud.firestore {
     // Bảng xếp hạng: mỗi học sinh tự ghi bản tóm tắt của mình (tên, lớp, chuỗi ngày học, số câu tuần này)
     match /board/{uid} {
       allow read: if canStudy();
-      allow create, update: if isSelf(uid) && isActive()
+      allow create, update: if isFull() || (isSelf(uid) && isActive()
         && request.resource.data.keys().hasOnly(['name', 'cls', 'cur', 'best', 'last', 'fz', 'wk', 'wq', 'wb', 'at'])
         && request.resource.data.cur is int && request.resource.data.cur <= 2000
-        && request.resource.data.wq is int && request.resource.data.wq <= 20000;
+        && request.resource.data.wq is int && request.resource.data.wq <= 20000);
       allow delete: if isFull() || isSelf(uid);
     }
 

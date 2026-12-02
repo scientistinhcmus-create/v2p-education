@@ -1199,7 +1199,16 @@ async function vBoard(){
   const app=$('#app');
   app.innerHTML=`<h1>🏆 Bảng xếp hạng</h1><p class="sub">Thi đua giữ chuỗi ngày học và chăm chỉ luyện tập mỗi tuần.</p><div id="lbBox"><div class="empty"><span class="spin"></span> Đang tải…</div></div>`;
   if (!S.isTeacher && S.me) await lbPush(S.me);
-  try{ const snap=await withRetry(()=>S.db.collection('board').limit(2000).get()); LB.list=snap.docs.map(d=>({...d.data(), id:d.id})); }
+  try{ const snap=await withRetry(()=>S.db.collection('board').limit(2000).get()); LB.list=snap.docs.map(d=>({...d.data(), id:d.id}));
+    // Giáo viên toàn quyền mở bảng: tự bổ sung học sinh chưa có tên trên bảng (dựng từ hồ sơ học sinh)
+    if (S.isTeacher && S.isFull && !LB.seeded){ LB.seeded=true;
+      const have={}; LB.list.forEach(x=>have[x.id]=x);
+      const ss=await withRetry(()=>S.db.collection('students').limit(1000).get()); let k=0;
+      for (const d of ss.docs){ const st=JSON.parse(JSON.stringify(d.data())); if (st.role==='teacher' || (st.status||'active')!=='active' || !st.name || !st.n) continue;
+        const h=have[d.id]; if (h && (h.at||0)>=(st.updatedAt||0)) continue;
+        const rec=lbRecord(st); try{ await S.db.doc('board/'+d.id).set(rec); have[d.id]={...rec, id:d.id}; k++; }catch(e){ break; } }
+      if (k) LB.list=Object.values(have); }
+  }
   catch(e){ $('#lbBox').innerHTML=`<div class="banner">Chưa mở được bảng xếp hạng (${esc(errMsg(e))}).${S.isTeacher?' Thầy/cô cần cập nhật quy tắc bảo mật Firestore (firestore.rules mới).':''}</div>`; return; }
   lbRender();
 }
