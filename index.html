@@ -192,6 +192,22 @@ table.tbl tr.click:hover td{background:#fafbfe}
 .skbadges{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 .skbadges span{border-radius:12px;padding:6px 10px;font-weight:700;font-size:13px;background:#f1f1f4;color:#999}
 .skbadges span.got{background:linear-gradient(160deg,#ffcf70,#ff8a2b);color:#fff}
+/* ---- Đếm ngược kỳ thi ---- */
+.cdwrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px}
+.cd{border-radius:14px;padding:12px 14px;color:#fff;position:relative;overflow:hidden}
+.cd .d{font-size:34px;font-weight:900;line-height:1}.cd .d small{font-size:14px;font-weight:700;margin-left:4px}
+.cd .t{font-weight:700;font-size:13px;margin-top:4px}.cd .s{font-size:12px;opacity:.9}
+.cd.thpt{background:linear-gradient(130deg,#5b4fe9,#8b7cf6)}.cd.dgnl{background:linear-gradient(130deg,#0f9d8a,#3cc6a8)}.cd.dgnl2{background:linear-gradient(130deg,#2b7de9,#5aa8f5)}.cd.past{background:#9aa0ae}
+/* ---- Bảng xếp hạng ---- */
+.lb{display:flex;flex-direction:column;gap:6px}
+.lb .r{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.lb .r.me{border-color:#ff9a4a;background:#fff7f0;box-shadow:0 0 0 2px rgba(255,140,60,.2)}
+.lb .rk{width:30px;text-align:center;font-weight:900;font-size:16px;color:var(--muted)}
+.lb .nm{flex:1;min-width:0}.lb .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb .sc{font-weight:900;font-size:18px;color:#e8590c;white-space:nowrap}
+.podium{display:flex;justify-content:center;align-items:flex-end;gap:10px;margin:6px 0 16px}
+.podium .p{text-align:center;width:110px}.podium .p .bar{border-radius:12px 12px 0 0;color:#fff;font-weight:900;font-size:22px;display:grid;place-items:center}
+.podium .p .nmx{font-size:13px;font-weight:700;margin:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prev{border:1px dashed var(--line2);border-radius:10px;padding:14px;background:#fcfcfe}
 .tabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
 .tabs button{border:1px solid var(--line2);background:#fff;padding:7px 14px;border-radius:99px;cursor:pointer;font-weight:500}
@@ -414,6 +430,7 @@ const ROUTES = {
   'lich-su': { label:'Lịch sử làm bài', fn:()=>vHistory() },
   'diem-yeu': { label:'Điểm yếu của tôi', fn:()=>vStats(S.uid, true) },
   'video': { label:'🎬 Video bài giảng', fn:()=>vVideos(), github:true },
+  'xep-hang': { label:'🏆 Xếp hạng', fn:()=>vBoard(), github:true },
   'lop-hoc': { label:'Lớp học', fn:()=>vTeacher(), teacher:true },
   'ngan-hang': { label:'Ngân hàng câu hỏi', fn:()=>vBank(), teacher:true },
   'cau-truc': { label:'Cấu trúc đề', fn:()=>vBlueprints(), teacher:true },
@@ -569,6 +586,7 @@ async function initGithub(){
     S.ready=true;
     examCheckPending(true);
     setTimeout(skRemind, 7000);
+    if (!S.isTeacher && S.me && S.me.name) setTimeout(()=>lbPush(S.me), 4000);
     const start=location.hash.slice(1);
     await go(routeOk(start) ? start : (S.isTeacher ? 'lop-hoc' : 'luyen-tap'), true);
   });
@@ -753,6 +771,7 @@ async function vSetup(){
   let bank;
   try { bank = (await loadBank(st.grade)).filter(q=>qSubject(q)===S.subj); } catch(e){ app.innerHTML=`<div class="banner">Không tải được ngân hàng câu hỏi: ${esc(errMsg(e))}</div>`; return; }
   if (S.view!=='luyen-tap') return;
+  if (MODE==='github') await cdLoad();
   const SUB=SUBJECTS[S.subj], PR=presets(); if (!PR[st.preset]) st.preset='chuan'; if (!SRC_OPTS[st.src]) st.src='all';
   const bankAll=bank; bank=bank.filter(q=>srcOk(q, st.src));
   const nChuan=bankAll.filter(q=>qKho(q)==='chuan').length;
@@ -764,6 +783,7 @@ async function vSetup(){
   const counts = st.preset==='tuychon' ? st.counts : p;
   app.innerHTML = `
   <div class="hero"><div style="position:relative;z-index:1"><h1>Luyện tập ${esc(SUB.name)} cùng V2P</h1><p>Chọn chủ đề và dạng câu — mỗi lần bấm <span class="hl">Bắt đầu</span> là một bộ đề mới, chấm điểm và có lời giải chi tiết. Đổi môn ở ô chọn môn trên thanh menu.</p></div></div>
+  ${MODE==='github'?cdHtml():''}
   ${streakCardHtml()}
   ${S.subj==='anh'?'':ttCardHtml(bank, st.grade)}
   ${bpSetupHtml()}${bpForSubj().length?'<h2 style="margin:18px 0 10px">Hoặc tự chọn chủ đề ôn tập</h2>':''}
@@ -810,6 +830,7 @@ async function vSetup(){
   </div>`;
   $$('[data-bp]').forEach(b=>b.onclick=()=>{ const bp=S.blueprints.find(x=>x.id===b.dataset.bp); if(bp) startBlueprint(bp); });
   $$('#gradeSeg button').forEach(b=>b.onclick=()=>{ st.grade=+b.dataset.g; st.topics=[]; persistSetup(); vSetup(); });
+  cdBind(); const skc=$('#skCard'); if (skc) skc.onclick=()=>skModal();
   $$('#presetSeg button').forEach(b=>b.onclick=()=>{ st.preset=b.dataset.p; persistSetup(); vSetup(); });
   $$('#srcSeg button').forEach(b=>b.onclick=()=>{ st.src=b.dataset.src; persistSetup(); vSetup(); });
   $$('#ttSeg button').forEach(b=>b.onclick=()=>{ st.tt=b.dataset.tt; persistSetup(); $$('#ttSeg button').forEach(x=>x.classList.toggle('on',x===b)); updAvail(); });
@@ -1027,7 +1048,8 @@ async function submitQuiz(){
     const attStore = {...att, items: att.items.map(x=>({...x}))};
     await withRetry(()=>S.db.doc(`students/${S.uid}/attempts/${aid}`).set(attStore));
     let skEv=null, skSt=null;
-    await saveMe(d=>{ mergeStats(d, att); if (!S.isTeacher && skQualify(att)){ const st=skEnsure(d); skEv=skHit(st, skDay(att.at)); skSt=JSON.parse(JSON.stringify(st)); } });
+    const dSaved=await saveMe(d=>{ mergeStats(d, att); if (!S.isTeacher){ lbCount(d, att); if (skQualify(att)){ const st=skEnsure(d); skEv=skHit(st, skDay(att.at)); skSt=JSON.parse(JSON.stringify(st)); } } });
+    lbPush(dSaved);
     if (skEv && !skEv.same){ renderNav(); setTimeout(()=>skCelebrate(skEv, skSt), 700); }
     if (Q.cfg.exam) await examAfterGrade(Q, att);
     const el=$('#saveState'); if (el) el.innerHTML='<span class="chip good">✓ Đã lưu kết quả</span>';
@@ -1109,8 +1131,9 @@ function skModal(){
     <div style="display:flex;justify-content:center;margin:10px 0">${skWeekHtml(st)}</div>
     <h3 style="margin:14px 0 8px">Huy hiệu</h3><div class="skbadges">${SK_MS.map(m=>`<span class="${(v.best||0)>=m?'got':''}">${(v.best||0)>=m?'🏅':'🔒'} ${m} ngày</span>`).join('')}</div>
     <div class="prev small" style="text-align:left;margin-top:14px"><b>Cách giữ chuỗi:</b><br>• Mỗi ngày làm xong ít nhất 1 bài luyện tập từ ${SK_GOAL_Q} câu trở lên, hoặc 1 bài kiểm tra.<br>• Cứ đủ mỗi 7 ngày liên tiếp được 1 🧊 băng giữ chuỗi (giữ tối đa ${SK_FZ_MAX}). Lỡ quên một ngày, băng tự dùng để chuỗi không bị mất.<br>• Ngày tính theo giờ Việt Nam, qua 0 giờ là sang ngày mới.</div>
-    <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Đóng</button>${v.done?'':'<button class="btn acc" id="skGo">Làm bài ngay</button>'}</div></div>`);
+    <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Đóng</button>${MODE==='github'?'<button class="btn ghost" id="skLb">🏆 Bảng xếp hạng</button>':''}${v.done?'':'<button class="btn acc" id="skGo">Làm bài ngay</button>'}</div></div>`);
   const g=$('#skGo'); if (g) g.onclick=()=>{ closeModal(); go('luyen-tap'); };
+  const l=$('#skLb'); if (l) l.onclick=()=>{ closeModal(); go('xep-hang'); };
 }
 function skCelebrate(ev, st){
   const cols=['#ff6a00','#ffb347','#5b4fe9','#2bb673','#ff4d6d','#ffd23f'];
@@ -1134,6 +1157,85 @@ function skRemind(){
   const v=skView(skMine()); if (v.done || !v.cur) return;
   const h=Math.floor(skHoursLeft());
   toast(h<=6 ? `🔥 Chuỗi ${v.cur} ngày sắp tắt! Còn khoảng ${h} giờ — làm 1 bài ngắn để giữ chuỗi nhé.` : `🔥 Em đang có chuỗi ${v.cur} ngày. Làm 1 bài hôm nay để giữ lửa nhé!`, 6000);
+}
+
+/* ===================== ĐẾM NGƯỢC KỲ THI ===================== */
+// Mặc định theo lịch dự kiến (cập nhật 02/12/2026): TN THPT 11–12/6/2027; ĐGNL ĐHQG-HCM (V-ACT) đợt 1 28/3/2027, đợt 2 23/5/2027.
+// Giáo viên toàn quyền sửa được ngày ở nút ⚙ trên thẻ (lưu config/countdown).
+const CD_DEFAULT=[ {k:'thpt', name:'Thi tốt nghiệp THPT 2027', date:'2027-06-11', note:'11–12/6/2027 (dự kiến)'},
+  {k:'dgnl', name:'ĐGNL ĐHQG-HCM đợt 1', date:'2027-03-28', note:'28/3/2027 (dự kiến)'},
+  {k:'dgnl2', name:'ĐGNL ĐHQG-HCM đợt 2', date:'2027-05-23', note:'23/5/2027 (dự kiến)'} ];
+let CD_LIST=null;
+async function cdLoad(){ if (CD_LIST) return CD_LIST; CD_LIST=CD_DEFAULT; try{ const d=await S.db.doc('config/countdown').get(); if (d.exists && Array.isArray(d.data().list) && d.data().list.length) CD_LIST=d.data().list; }catch(e){} return CD_LIST; }
+function cdHtml(){
+  const list=CD_LIST||CD_DEFAULT, t=skDay();
+  const items=list.map(x=>({...x, n:skDiff(t, x.date)})).filter(x=>x.n>=-2);
+  if (!items.length) return '';
+  return `<div class="cdwrap" id="cdBox">${items.map(x=>`<div class="cd ${x.n<0?'past':(['thpt','dgnl','dgnl2'].includes(x.k)?x.k:'thpt')}">
+    <div class="d">${x.n>0?x.n:x.n===0?'Hôm nay':'Đã thi'}${x.n>0?'<small>ngày</small>':''}</div><div class="t">${esc(x.name)}</div><div class="s">${esc(x.note||x.date)}</div></div>`).join('')}
+    ${S.isTeacher&&S.isFull&&MODE==='github'?'<button class="btn ghost sm" id="cdEdit" style="align-self:center;justify-self:start">⚙ Sửa ngày thi</button>':''}</div>`;
+}
+function cdBind(){ const b=$('#cdEdit'); if (!b) return; b.onclick=()=>{
+  const list=(CD_LIST||CD_DEFAULT).map(x=>({...x}));
+  openModal(`<h2>Ngày thi đếm ngược</h2><p class="small muted">Học sinh thấy số ngày còn lại tới từng kỳ thi ở đầu trang Luyện tập. Để trống tên để bỏ một dòng.</p>
+    ${[0,1,2,3].map(i=>{ const x=list[i]||{}; return `<div class="row mt" style="gap:6px;flex-wrap:wrap"><input type="text" data-cd="${i}" data-f="name" placeholder="Tên kỳ thi" value="${esc(x.name||'')}" style="flex:2;min-width:160px"><input type="date" data-cd="${i}" data-f="date" value="${esc(x.date||'')}" style="width:auto"><input type="text" data-cd="${i}" data-f="note" placeholder="Ghi chú (vd 11–12/6)" value="${esc(x.note||'')}" style="flex:1;min-width:120px"></div>`; }).join('')}
+    <div class="row end mt"><button class="btn ghost" id="cdReset">Về mặc định</button><button class="btn ghost" onclick="closeModal()">Hủy</button><button class="btn" id="cdSave">Lưu</button></div>`);
+  const save=async(arr)=>{ try{ await withRetry(()=>S.db.doc('config/countdown').set({list:arr, updatedAt:Date.now()})); CD_LIST=arr; closeModal(); toast('Đã lưu ngày thi'); if (S.view==='luyen-tap') vSetup(); }catch(e){ toast(errMsg(e)); } };
+  $('#cdReset').onclick=()=>save(CD_DEFAULT);
+  $('#cdSave').onclick=()=>{ const arr=[0,1,2,3].map(i=>{ const g=f=>$(`[data-cd="${i}"][data-f="${f}"]`).value.trim(); return { k:(list[i]&&list[i].k)||['thpt','dgnl','dgnl2','thpt'][i], name:g('name'), date:g('date'), note:g('note') }; }).filter(x=>x.name&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)); save(arr); };
+}; }
+
+/* ===================== BẢNG XẾP HẠNG (board/{uid}: mỗi học sinh tự ghi bản tóm tắt của mình) ===================== */
+function skWeek(day){ const d=day||skDay(), wd=new Date(d+'T00:00:00Z').getUTCDay(); return skAdd(d, -((wd+6)%7)); } // thứ Hai đầu tuần
+function lbRecord(d){
+  const st=skEnsure(d), wk=skWeek();
+  const w = (d.lbw && d.lbw.wk===wk) ? d.lbw : { wk, q:0, b:0 };
+  return { name:d.name||'', cls:d.className||'', cur:st.cur||0, best:st.best||0, last:st.last||'', fz:st.fz||0, wk:w.wk, wq:w.q||0, wb:w.b||0, at:Date.now() };
+}
+function lbCount(d, att){ const wk=skWeek(skDay(att.at)); if (!d.lbw || d.lbw.wk!==wk) d.lbw={wk,q:0,b:0}; d.lbw.q+=(att.items||[]).length; d.lbw.b++; }
+async function lbPush(d){ if (MODE!=='github' || S.isTeacher || !S.uid || !d) return; try{ await S.db.doc('board/'+S.uid).set(lbRecord(JSON.parse(JSON.stringify(d)))); }catch(e){ console.warn('board',e); } }
+const LB={ tab:'streak', scope:'cls', list:null };
+async function vBoard(){
+  const app=$('#app');
+  app.innerHTML=`<h1>🏆 Bảng xếp hạng</h1><p class="sub">Thi đua giữ chuỗi ngày học và chăm chỉ luyện tập mỗi tuần.</p><div id="lbBox"><div class="empty"><span class="spin"></span> Đang tải…</div></div>`;
+  if (!S.isTeacher && S.me) await lbPush(S.me);
+  try{ const snap=await withRetry(()=>S.db.collection('board').limit(2000).get()); LB.list=snap.docs.map(d=>({...d.data(), id:d.id})); }
+  catch(e){ $('#lbBox').innerHTML=`<div class="banner">Chưa mở được bảng xếp hạng (${esc(errMsg(e))}).${S.isTeacher?' Thầy/cô cần cập nhật quy tắc bảo mật Firestore (firestore.rules mới).':''}</div>`; return; }
+  lbRender();
+}
+function lbRender(){
+  const box=$('#lbBox'); if (!box) return;
+  const myCls=(S.me&&S.me.className)||''; const wk=skWeek();
+  const classes=[...new Set(LB.list.map(x=>x.cls).filter(Boolean))].sort();
+  if (S.isTeacher && LB.scope==='cls' && !LB.cls) LB.scope='all';
+  const cls = S.isTeacher ? LB.cls : myCls;
+  let rows=LB.list.filter(x=>x.name && (LB.scope==='all' || !cls || x.cls===cls)).map(x=>{
+    const v=skView({cur:x.cur,last:x.last,fz:x.fz,best:x.best});
+    return {...x, sk:v.cur, done:v.done, wqNow: x.wk===wk ? (x.wq||0) : 0, wbNow: x.wk===wk ? (x.wb||0) : 0 }; });
+  const key = LB.tab==='streak' ? (r=>r.sk*1e6+(r.best||0)) : (r=>r.wqNow*1e3+r.wbNow);
+  rows=rows.filter(r=>LB.tab==='streak'? r.sk>0 : r.wqNow>0).sort((a,b)=>key(b)-key(a));
+  let rk=0, prev=null; rows.forEach((r,i)=>{ const k=key(r); if (k!==prev){ rk=i+1; prev=k; } r.rank=rk; });
+  const val=r=> LB.tab==='streak' ? `🔥 ${r.sk}` : `${r.wqNow} câu`;
+  const sub=r=> LB.tab==='streak' ? `${esc(r.cls)}${r.done?' · hôm nay đã học ✓':''} · kỷ lục ${r.best||0}` : `${esc(r.cls)} · ${r.wbNow} bài tuần này`;
+  const medal=['🥇','🥈','🥉'];
+  const me=rows.find(r=>r.id===S.uid);
+  const top3=rows.slice(0,3);
+  const podium = top3.length ? `<div class="podium">${[1,0,2].filter(i=>top3[i]).map(i=>{ const r=top3[i], h=[96,72,56][i]; return `<div class="p"><div style="font-size:26px">${medal[i]}</div><div class="nmx" title="${esc(r.name)}">${esc(r.name)}</div><div class="bar" style="height:${h}px;background:${['linear-gradient(160deg,#ffcf3f,#ff9f1a)','linear-gradient(160deg,#c9d2de,#9aa6b8)','linear-gradient(160deg,#f0b27a,#cd7f32)'][i]}">${LB.tab==='streak'?r.sk:r.wqNow}</div></div>`; }).join('')}</div>` : '';
+  box.innerHTML=`<div class="row mb" style="gap:8px;flex-wrap:wrap">
+      <div class="seg"><button data-lbt="streak" class="${LB.tab==='streak'?'on':''}">🔥 Chuỗi ngày học</button><button data-lbt="week" class="${LB.tab==='week'?'on':''}">📚 Chăm chỉ tuần này</button></div>
+      ${S.isTeacher ? `<select id="lbCls" style="width:auto"><option value="">Toàn trung tâm</option>${classes.map(c=>`<option ${c===LB.cls?'selected':''}>${esc(c)}</option>`).join('')}</select>`
+        : `<div class="seg"><button data-lbs="cls" class="${LB.scope==='cls'?'on':''}">Lớp ${esc(myCls||'em')}</button><button data-lbs="all" class="${LB.scope==='all'?'on':''}">Toàn trung tâm</button></div>`}
+      <button class="btn ghost sm" id="lbReload" style="margin-left:auto">↻</button></div>
+    <p class="small muted" style="margin-top:-4px">${LB.tab==='streak'?'Xếp theo số ngày học liên tiếp đang giữ (bằng nhau thì xét kỷ lục).':'Xếp theo số câu đã làm từ thứ Hai tuần này — sang tuần mới bảng làm lại từ đầu.'}</p>
+    ${me?`<div class="card mb" style="padding:10px 14px;background:#fff7f0;border-color:#ffd2a8"><b>Em đang hạng ${me.rank}/${rows.length}</b> · ${val(me)}${me.rank>1?` · cần thêm ${LB.tab==='streak'?((rows.find(r=>r.rank===me.rank-1)||me).sk-me.sk+1)+' ngày':(((rows.find(r=>r.rank===me.rank-1)||me).wqNow-me.wqNow+1)+' câu')} để vượt bạn xếp trên`:' · Em đang dẫn đầu! 👑'}</div>`
+      : (!S.isTeacher?`<div class="card mb" style="padding:10px 14px">Em chưa có tên trên bảng. ${LB.tab==='streak'?'Làm 1 bài từ 4 câu hôm nay để có chuỗi 🔥':'Làm bài luyện tập để có điểm tuần này 📚'} <button class="btn acc sm" onclick="go('luyen-tap')">Luyện tập ngay</button></div>`:'')}
+    ${podium}
+    ${rows.length?`<div class="lb">${rows.slice(0,100).map(r=>`<div class="r ${r.id===S.uid?'me':''}"><div class="rk">${r.rank<=3?medal[r.rank-1]:r.rank}</div><div class="nm"><b>${esc(r.name)}${r.id===S.uid?' (em)':''}</b><span class="small muted">${sub(r)}</span></div><div class="sc">${val(r)}</div></div>`).join('')}</div>`
+      :'<div class="card empty">Chưa có ai trên bảng — hãy là người đầu tiên! 🚀</div>'}`;
+  $$('[data-lbt]').forEach(b=>b.onclick=()=>{ LB.tab=b.dataset.lbt; lbRender(); });
+  $$('[data-lbs]').forEach(b=>b.onclick=()=>{ LB.scope=b.dataset.lbs; lbRender(); });
+  const sel=$('#lbCls'); if (sel) sel.onchange=e=>{ LB.cls=e.target.value; LB.scope=e.target.value?'cls':'all'; lbRender(); };
+  $('#lbReload').onclick=()=>vBoard();
 }
 
 /* ===================== VIDEO BÀI GIẢNG (đọc trực tiếp từ Google Sheet của thầy) ===================== */
@@ -1823,6 +1925,7 @@ async function doAccounts(act, ids){
       else if (act==='lock') await withRetry(()=>ref.update({status:'locked'}));
       else if (act==='delete'){
         for(;;){ const snap=await withRetry(()=>S.db.collection(`students/${s.id}/attempts`).limit(300).get()); if(!snap.size) break; const b=S.db.batch(); snap.docs.forEach(d=>b.delete(d.ref)); await withRetry(()=>b.commit()); }
+        try{ await S.db.doc('board/'+s.id).delete(); }catch(e){}
         await withRetry(()=>ref.delete());
       }
       k++; if (k%5===0) prog();
