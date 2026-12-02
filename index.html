@@ -167,6 +167,31 @@ table.tbl tr.click:hover td{background:#fafbfe}
 .matrix td,.matrix th{padding:6px 8px;font-size:13px}
 .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--line2);border-top-color:var(--pri);border-radius:50%;animation:sp .8s linear infinite;vertical-align:middle}
 @keyframes sp{to{transform:rotate(360deg)}}
+/* ---- Chuỗi ngày học (streak) ---- */
+.skchip{display:inline-flex;align-items:center;gap:3px;border:1.5px solid #ffd2a8;background:#fff6ee;color:#e8590c;font-weight:800;border-radius:999px;padding:3px 10px;cursor:pointer;font-size:14px;line-height:1.2}
+.skchip.off{filter:grayscale(1);opacity:.75;border-color:var(--line);background:#f6f6f8;color:#777}
+.skchip.risk{animation:skpulse 1.6s ease-in-out infinite}
+@keyframes skpulse{0%,100%{box-shadow:0 0 0 0 rgba(255,120,30,.45)}50%{box-shadow:0 0 0 7px rgba(255,120,30,0)}}
+.skcard{display:flex;gap:16px;align-items:center;background:linear-gradient(110deg,#fff4e6,#ffe8d6);border:1px solid #ffd8b5;border-radius:16px;padding:14px 18px;margin-bottom:18px;cursor:pointer}
+.skcard .fl{font-size:46px;line-height:1}.skcard.off .fl{filter:grayscale(1);opacity:.6}
+.skcard .n{font-size:30px;font-weight:900;color:#e8590c;line-height:1}
+.skweek{display:flex;gap:6px;flex-wrap:wrap}
+.skweek .d{width:34px;text-align:center;font-size:11px;color:var(--muted)}
+.skweek .d i{display:grid;place-items:center;width:30px;height:30px;margin:2px auto 0;border-radius:50%;background:#eee;font-style:normal;font-size:16px}
+.skweek .d.on i{background:linear-gradient(160deg,#ffb347,#ff6a00);color:#fff;box-shadow:0 2px 6px rgba(255,106,0,.35)}
+.skweek .d.fz i{background:#d8f1ff}
+.skweek .d.today i{outline:2px dashed #ff8c3a;outline-offset:2px}
+.skov{position:fixed;inset:0;z-index:10000;background:rgba(30,20,10,.55);display:grid;place-items:center;overflow:hidden}
+.skbox{position:relative;background:#fff;border-radius:22px;padding:26px 26px 20px;width:min(360px,92vw);text-align:center;animation:skpop .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes skpop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+.skbig{font-size:86px;line-height:1;display:inline-block;animation:skflame 1.1s ease-in-out infinite;transform-origin:50% 90%}
+@keyframes skflame{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.1) rotate(2deg)}}
+.sknum{font-size:54px;font-weight:900;color:#ff6a00;line-height:1;margin-top:4px}
+.skconf{position:absolute;top:-12px;width:9px;height:14px;border-radius:2px;animation:skfall linear forwards}
+@keyframes skfall{to{transform:translateY(105vh) rotate(720deg)}}
+.skbadges{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.skbadges span{border-radius:12px;padding:6px 10px;font-weight:700;font-size:13px;background:#f1f1f4;color:#999}
+.skbadges span.got{background:linear-gradient(160deg,#ffcf70,#ff8a2b);color:#fff}
 .prev{border:1px dashed var(--line2);border-radius:10px;padding:14px;background:#fcfcfe}
 .tabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
 .tabs button{border:1px solid var(--line2);background:#fff;padding:7px 14px;border-radius:99px;cursor:pointer;font-weight:500}
@@ -415,9 +440,10 @@ function renderNav(){
   const ss=$('#subjSel'); if (ss) ss.onchange=async()=>{ if (S.quiz && !S.quiz.done){ ss.value=S.subj; toast('Hãy nộp hoặc hủy bài đang làm trước khi đổi môn'); return; } setSubject(ss.value); if (S.view) await go(S.view, true); };
   const me = S.me;
   if (MODE==='workshop'){ $('#who').innerHTML='<span class="chip pri">Xưởng soạn câu hỏi</span>'; return; }
-  $('#who').innerHTML = (S.isTeacher ? '<span class="chip pri">Giáo viên</span> <button class="btn ghost sm" id="editMe">Tài khoản</button>' : (me && me.name ? `<span>${esc(me.name)}${me.className?' · '+esc(me.className):''}</span> <button class="btn ghost sm" id="editMe">Sửa</button>` : ''))
+  $('#who').innerHTML = skChipHtml() + ' ' + (S.isTeacher ? '<span class="chip pri">Giáo viên</span> <button class="btn ghost sm" id="editMe">Tài khoản</button>' : (me && me.name ? `<span>${esc(me.name)}${me.className?' · '+esc(me.className):''}</span> <button class="btn ghost sm" id="editMe">Sửa</button>` : ''))
     + (MODE==='github' && S.uid ? ' <button class="btn ghost sm" id="logoutBtn">Đăng xuất</button>' : '') + (MODE==='github' ? ' '+appBtnHtml(false).replace('📲 Tải ứng dụng về điện thoại','📲 Tải app') : '');
   const em=$('#editMe'); if (em) em.onclick=()=>profileModal();
+  const sc=$('#skChip'); if (sc) sc.onclick=()=>skModal();
   const lo=$('#logoutBtn'); if (lo) lo.onclick=async()=>{ if(S.quiz&&!S.quiz.done&&!await ask('Đang làm bài, đăng xuất sẽ hủy bài. Tiếp tục?','Đăng xuất')) return; stopTimer(); S.quiz=null; try{ await firebase.auth().signOut(); }catch(e){} };
 }
 async function go(route, force){
@@ -542,6 +568,7 @@ async function initGithub(){
     await loadCommon();
     S.ready=true;
     examCheckPending(true);
+    setTimeout(skRemind, 7000);
     const start=location.hash.slice(1);
     await go(routeOk(start) ? start : (S.isTeacher ? 'lop-hoc' : 'luyen-tap'), true);
   });
@@ -582,6 +609,9 @@ async function rebuildStats(uid){
   const base=cur.exists?JSON.parse(JSON.stringify(cur.data())):{createdAt:Date.now()};
   const d={...base, n:0, sum10:0, best10:0, last10:0, lastAt:null, stats:{topics:{},types:{},levels:{}}, qh:{}, recent:[], bySubj:{}};
   atts.forEach(a=>mergeStats(d,a));
+  if (d.role!=='teacher'){ const prev=d.streak||{}; const s2=skBuild(atts.filter(skQualify).map(a=>skDay(a.at)));
+    // giữ phần băng đã được tính trước đó nếu nhiều hơn (không làm học sinh thiệt)
+    if ((prev.cur||0)>s2.cur && prev.last===s2.last) d.streak=prev; else d.streak=s2; }
   d.updatedAt=Date.now();
   await withRetry(()=>ref.set(d));
   return d;
@@ -734,6 +764,7 @@ async function vSetup(){
   const counts = st.preset==='tuychon' ? st.counts : p;
   app.innerHTML = `
   <div class="hero"><div style="position:relative;z-index:1"><h1>Luyện tập ${esc(SUB.name)} cùng V2P</h1><p>Chọn chủ đề và dạng câu — mỗi lần bấm <span class="hl">Bắt đầu</span> là một bộ đề mới, chấm điểm và có lời giải chi tiết. Đổi môn ở ô chọn môn trên thanh menu.</p></div></div>
+  ${streakCardHtml()}
   ${S.subj==='anh'?'':ttCardHtml(bank, st.grade)}
   ${bpSetupHtml()}${bpForSubj().length?'<h2 style="margin:18px 0 10px">Hoặc tự chọn chủ đề ôn tập</h2>':''}
   <div class="card">
@@ -995,7 +1026,9 @@ async function submitQuiz(){
     const aid = newId('a');
     const attStore = {...att, items: att.items.map(x=>({...x}))};
     await withRetry(()=>S.db.doc(`students/${S.uid}/attempts/${aid}`).set(attStore));
-    await saveMe(d=>mergeStats(d, att));
+    let skEv=null, skSt=null;
+    await saveMe(d=>{ mergeStats(d, att); if (!S.isTeacher && skQualify(att)){ const st=skEnsure(d); skEv=skHit(st, skDay(att.at)); skSt=JSON.parse(JSON.stringify(st)); } });
+    if (skEv && !skEv.same){ renderNav(); setTimeout(()=>skCelebrate(skEv, skSt), 700); }
     if (Q.cfg.exam) await examAfterGrade(Q, att);
     const el=$('#saveState'); if (el) el.innerHTML='<span class="chip good">✓ Đã lưu kết quả</span>';
   } catch(e){ const el=$('#saveState'); if (el) el.innerHTML=`<span class="chip bad">Chưa lưu được: ${esc(errMsg(e))}</span>`; }
@@ -1010,6 +1043,97 @@ function mergeStats(d, att){
   d.n=(d.n||0)+1; d.sum10=r2((d.sum10||0)+att.score10); d.last10=att.score10; d.best10=Math.max(d.best10||0, att.score10); d.lastAt=att.at;
   d.recent=[...(d.recent||[]).map(r=>Array.isArray(r)?{t:r[0],s:r[1]}:r), {t:att.at, s:att.score10}].slice(-40); // Firestore không cho mảng lồng mảng
   if (att.subject){ d.bySubj=d.bySubj||{}; const b=d.bySubj[att.subject]||(d.bySubj[att.subject]={n:0,sum10:0}); b.n++; b.sum10=r2(b.sum10+att.score10); }
+}
+
+/* ===================== CHUỖI NGÀY HỌC (giống Duolingo) =====================
+   Mỗi ngày (giờ Việt Nam) làm xong ít nhất 1 bài luyện tập từ SK_GOAL_Q câu trở lên, hoặc 1 bài kiểm tra → chuỗi +1.
+   Cứ tròn 7 ngày được 1 🧊 "băng giữ chuỗi" (tối đa 2): lỡ quên ngày nào thì băng tự dùng để chuỗi không bị mất. */
+const SK_GOAL_Q=4, SK_MS=[3,7,14,30,50,100,200,365], SK_FZ_MAX=2;
+function skDay(ms){ return new Date(ms||Date.now()).toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}); }
+function skDiff(a,b){ return Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000); }
+function skAdd(d,n){ return new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10); }
+function skQualify(att){ return !!(att && (att.examId || (att.items||[]).length>=SK_GOAL_Q)); }
+function skHit(s, day){
+  if (s.last===day) return { same:true, cur:s.cur };
+  let used=0, lost=0;
+  if (!s.last || !s.cur) s.cur=1;
+  else { const gap=skDiff(s.last, day); if (gap<=0) return { same:true, cur:s.cur };
+    const miss=gap-1;
+    if (!miss) s.cur++;
+    else if (miss<=s.fz){ s.fz-=miss; used=miss; for (let i=1;i<=miss;i++) s.frz.push(skAdd(s.last,i)); s.cur++; }
+    else { lost=s.cur; s.cur=1; } }
+  s.last=day; s.days.push(day); s.days=s.days.slice(-120); s.frz=s.frz.slice(-40);
+  s.best=Math.max(s.best||0, s.cur);
+  let earned=false; if (s.cur%7===0 && s.fz<SK_FZ_MAX){ s.fz++; earned=true; }
+  return { cur:s.cur, used, lost, earned, ms: SK_MS.includes(s.cur)?s.cur:0, best:s.best };
+}
+function skBuild(days){ const s={cur:0,best:0,last:'',fz:0,days:[],frz:[]}; [...new Set(days)].sort().forEach(d=>skHit(s,d)); return s; }
+function skEnsure(d){ if (!d.streak || !Array.isArray(d.streak.days)) d.streak=skBuild((d.recent||[]).map(r=>skDay(r.t||r[0])).filter(Boolean)); return d.streak; }
+// Trạng thái hiển thị (không ghi): chuỗi còn sống nếu hôm nay/hôm qua có học, hoặc số ngày lỡ ≤ số băng
+function skView(st){
+  const t=skDay(); if (!st || !st.last) return { cur:0, done:false, best:(st&&st.best)||0, fz:(st&&st.fz)||0 };
+  const gap=skDiff(st.last, t), fz=st.fz||0;
+  if (gap<=0) return { cur:st.cur, done:true, best:st.best, fz };
+  if (gap-1<=fz) return { cur:st.cur, done:false, risk:true, willUse:gap-1, best:st.best, fz };
+  return { cur:0, done:false, broken:st.cur, best:st.best, fz };
+}
+function skMine(){ if (!S.me) return null; const d=JSON.parse(JSON.stringify(S.me)); return skEnsure(d); }
+function skHoursLeft(){ const now=new Date(); const vn=new Date(now.toLocaleString('en-US',{timeZone:'Asia/Ho_Chi_Minh'})); return Math.max(0, 24-vn.getHours()-(vn.getMinutes()>0?1:0)) + (vn.getMinutes()>0?(60-vn.getMinutes())/60:0); }
+function skChipHtml(){
+  if (S.isTeacher || !S.uid || MODE==='workshop') return '';
+  const v=skView(skMine());
+  return `<span class="skchip ${v.done?'':'off'} ${(!v.done&&v.cur)?'risk':''}" id="skChip" title="${v.done?'Hôm nay em đã giữ chuỗi':'Làm 1 bài hôm nay để giữ chuỗi'}">🔥 ${v.cur}</span>`;
+}
+function skWeekHtml(st){
+  const t=skDay(), set=new Set((st&&st.days)||[]), fz=new Set((st&&st.frz)||[]);
+  const DN=['CN','T2','T3','T4','T5','T6','T7'];
+  return `<div class="skweek">${[6,5,4,3,2,1,0].map(k=>{ const d=skAdd(t,-k), wd=new Date(d+'T00:00:00Z').getUTCDay();
+    const cls=set.has(d)?'on':fz.has(d)?'fz':''; return `<div class="d ${cls} ${k===0?'today':''}">${k===0?'H.nay':DN[wd]}<i>${set.has(d)?'🔥':fz.has(d)?'🧊':''}</i></div>`; }).join('')}</div>`;
+}
+function streakCardHtml(){
+  if (S.isTeacher || !S.uid || MODE==='workshop') return '';
+  const st=skMine(), v=skView(st);
+  let msg;
+  if (v.done) msg=`Tuyệt! Hôm nay em đã giữ chuỗi. Mai nhớ quay lại nhé 💪`;
+  else if (v.cur) msg=`Làm <b>1 bài từ ${SK_GOAL_Q} câu</b> hôm nay để giữ chuỗi — còn khoảng <b>${Math.floor(skHoursLeft())} giờ</b>.${v.willUse?` <span class="small">(Đang dùng ${v.willUse} 🧊 băng để giữ chuỗi)</span>`:''}`;
+  else if (v.broken) msg=`Chuỗi ${v.broken} ngày đã tắt 😢 Bắt đầu chuỗi mới ngay hôm nay nào!`;
+  else msg=`Làm <b>1 bài từ ${SK_GOAL_Q} câu</b> mỗi ngày để thắp lửa chuỗi ngày học 🔥`;
+  return `<div class="skcard ${v.done?'':'off'}" id="skCard"><div class="fl">🔥</div>
+    <div style="flex:1;min-width:0"><div class="row" style="gap:10px;align-items:baseline"><span class="n">${v.cur}</span><b>ngày liên tiếp</b><span class="small muted">· kỷ lục ${v.best||0} · 🧊 ${v.fz||0}/${SK_FZ_MAX}</span></div>
+      <div class="small mt" style="margin-top:4px">${msg}</div><div class="mt" style="margin-top:8px">${skWeekHtml(st)}</div></div></div>`;
+}
+function skModal(){
+  const st=skMine(), v=skView(st);
+  openModal(`<div style="text-align:center"><div class="skbig" style="${v.done?'':'filter:grayscale(1);opacity:.6'}">🔥</div><div class="sknum">${v.cur}</div><b>ngày học liên tiếp</b>
+    <p class="small muted">Kỷ lục: ${v.best||0} ngày · Băng giữ chuỗi: ${'🧊'.repeat(v.fz||0)||'chưa có'} (${v.fz||0}/${SK_FZ_MAX})</p>
+    <div style="display:flex;justify-content:center;margin:10px 0">${skWeekHtml(st)}</div>
+    <h3 style="margin:14px 0 8px">Huy hiệu</h3><div class="skbadges">${SK_MS.map(m=>`<span class="${(v.best||0)>=m?'got':''}">${(v.best||0)>=m?'🏅':'🔒'} ${m} ngày</span>`).join('')}</div>
+    <div class="prev small" style="text-align:left;margin-top:14px"><b>Cách giữ chuỗi:</b><br>• Mỗi ngày làm xong ít nhất 1 bài luyện tập từ ${SK_GOAL_Q} câu trở lên, hoặc 1 bài kiểm tra.<br>• Cứ đủ mỗi 7 ngày liên tiếp được 1 🧊 băng giữ chuỗi (giữ tối đa ${SK_FZ_MAX}). Lỡ quên một ngày, băng tự dùng để chuỗi không bị mất.<br>• Ngày tính theo giờ Việt Nam, qua 0 giờ là sang ngày mới.</div>
+    <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Đóng</button>${v.done?'':'<button class="btn acc" id="skGo">Làm bài ngay</button>'}</div></div>`);
+  const g=$('#skGo'); if (g) g.onclick=()=>{ closeModal(); go('luyen-tap'); };
+}
+function skCelebrate(ev, st){
+  const cols=['#ff6a00','#ffb347','#5b4fe9','#2bb673','#ff4d6d','#ffd23f'];
+  const conf=Array.from({length:ev.ms||ev.earned?70:40},()=>`<i class="skconf" style="left:${Math.random()*100}%;background:${cols[Math.floor(Math.random()*cols.length)]};animation-duration:${(1.8+Math.random()*1.8).toFixed(2)}s;animation-delay:${(Math.random()*.6).toFixed(2)}s"></i>`).join('');
+  const head = ev.ms ? `🏅 Huy hiệu ${ev.ms} ngày!` : ev.lost ? 'Bắt đầu chuỗi mới!' : ev.cur===1 ? 'Chuỗi ngày học bắt đầu!' : 'Giữ chuỗi thành công!';
+  const sub = ev.lost ? `Chuỗi ${ev.lost} ngày trước đã tắt — lần này mình giữ lâu hơn nhé 💪`
+    : ev.used ? `Đã dùng ${ev.used} 🧊 băng để giữ chuỗi cho ngày em bận.`
+    : ev.ms ? 'Quá đỉnh! Em đang học rất đều đặn 🎉' : ['Học đều mỗi ngày là bí quyết đỗ cao 🎯','Thêm một ngày tiến bộ! 🚀','Cố lên, mai gặp lại nhé! 😄','Lửa đang cháy rất đẹp! ✨'][ev.cur%4];
+  const ov=document.createElement('div'); ov.className='skov';
+  ov.innerHTML=`${conf}<div class="skbox"><div class="skbig">🔥</div><div class="sknum" id="skNum">${Math.max(0,ev.cur-1)}</div><b style="font-size:17px">${head}</b>
+    <p class="small" style="margin:6px 0 12px">${sub}${ev.earned?'<br><b>🧊 Em được thưởng 1 băng giữ chuỗi!</b>':''}</p>
+    <div style="display:flex;justify-content:center">${skWeekHtml(st)}</div>
+    <button class="btn acc mt" style="width:100%" id="skOk">Tiếp tục</button></div>`;
+  document.body.appendChild(ov);
+  setTimeout(()=>{ const n=ov.querySelector('#skNum'); if (n){ n.textContent=ev.cur; n.animate([{transform:'scale(1.6)'},{transform:'scale(1)'}],{duration:450,easing:'ease-out'}); } }, 550);
+  try{ if (navigator.vibrate) navigator.vibrate([60,40,90]); }catch(e){}
+  const close=()=>ov.remove(); ov.querySelector('#skOk').onclick=close; ov.onclick=e=>{ if (e.target===ov) close(); };
+}
+function skRemind(){
+  if (S.isTeacher || !S.uid) return;
+  const v=skView(skMine()); if (v.done || !v.cur) return;
+  const h=Math.floor(skHoursLeft());
+  toast(h<=6 ? `🔥 Chuỗi ${v.cur} ngày sắp tắt! Còn khoảng ${h} giờ — làm 1 bài ngắn để giữ chuỗi nhé.` : `🔥 Em đang có chuỗi ${v.cur} ngày. Làm 1 bài hôm nay để giữ lửa nhé!`, 6000);
 }
 
 /* ===================== VIDEO BÀI GIẢNG (đọc trực tiếp từ Google Sheet của thầy) ===================== */
@@ -1777,8 +1901,8 @@ function renderTeacher(){
     <div class="card kpi"><div class="v">${fmt10(avg)}</div><div class="l">Điểm TB (theo học sinh)</div></div>
     <div class="card kpi"><div class="v">${active.filter(s=>s.sum10/s.n<5).length}</div><div class="l">Học sinh TB dưới 5</div></div>
   </div>
-  <div class="card mt" style="padding:6px 10px;overflow:auto"><table class="tbl"><tr><th>Họ tên</th><th>Lớp</th><th class="num">Số bài</th><th class="num">Điểm TB</th><th class="num">Gần nhất</th><th>Lần cuối</th><th>Chủ đề yếu nhất</th></tr>
-    ${sorted.map(s=>{ const w=weakOf(s); const acct=(TSTATE.names[s.id]&&TSTATE.names[s.id].name)||s.googleName||s.email; return `<tr class="click" data-id="${esc(s.id)}"><td><b>${esc(s.name||'(chưa đặt tên)')}</b>${acct&&acct!==s.name?`<div class="muted small">TK: ${esc(acct)}</div>`:''}</td><td>${esc(s.className||'')}</td><td class="num">${s.n||0}</td><td class="num">${s.n?`<b style="color:${s.sum10/s.n>=8?'var(--good)':s.sum10/s.n>=5?'var(--warn)':'var(--bad)'}">${fmt10(s.sum10/s.n)}</b>`:'—'}</td><td class="num">${s.n?fmt10(s.last10):'—'}</td><td class="small">${s.lastAt?fmtDate(s.lastAt):'—'}</td><td class="small">${w?`${esc(topicLabel(w.k))} <span class="chip bad">${pct(w.a)}</span>`:'<span class="muted">—</span>'}</td></tr>`; }).join('')}
+  <div class="card mt" style="padding:6px 10px;overflow:auto"><table class="tbl"><tr><th>Họ tên</th><th>Lớp</th><th class="num">Số bài</th><th class="num">Điểm TB</th><th class="num">Gần nhất</th><th>Lần cuối</th><th class="num" title="Chuỗi ngày học liên tiếp">🔥 Chuỗi</th><th>Chủ đề yếu nhất</th></tr>
+    ${sorted.map(s=>{ const w=weakOf(s); const acct=(TSTATE.names[s.id]&&TSTATE.names[s.id].name)||s.googleName||s.email; return `<tr class="click" data-id="${esc(s.id)}"><td><b>${esc(s.name||'(chưa đặt tên)')}</b>${acct&&acct!==s.name?`<div class="muted small">TK: ${esc(acct)}</div>`:''}</td><td>${esc(s.className||'')}</td><td class="num">${s.n||0}</td><td class="num">${s.n?`<b style="color:${s.sum10/s.n>=8?'var(--good)':s.sum10/s.n>=5?'var(--warn)':'var(--bad)'}">${fmt10(s.sum10/s.n)}</b>`:'—'}</td><td class="num">${s.n?fmt10(s.last10):'—'}</td><td class="small">${s.lastAt?fmtDate(s.lastAt):'—'}</td><td class="num">${(()=>{ const v=skView(s.streak||(s.recent?skBuild((s.recent||[]).map(r=>skDay(r.t||r[0]))):null)); return v.cur?`<b style="color:${v.done?'#e8590c':'var(--muted)'}">🔥 ${v.cur}</b>`:'<span class="muted">—</span>'; })()}</td><td class="small">${w?`${esc(topicLabel(w.k))} <span class="chip bad">${pct(w.a)}</span>`:'<span class="muted">—</span>'}</td></tr>`; }).join('')}
   </table></div>
   <div class="card mt"><h2>Tỉ lệ đúng theo chủ đề — ${TSTATE.cls?('lớp '+esc(TSTATE.cls)):'toàn trung tâm'}</h2>
     ${Object.keys(agg).length?`<div class="bars">${Object.entries(agg).sort((a,b)=>a[1].s/a[1].n-b[1].s/b[1].n).map(([k,o])=>barRow(topicLabel(k),o.s/o.n,`${o.n} lượt`)).join('')}</div>`:'<p class="muted">Chưa có dữ liệu.</p>'}</div>`;
