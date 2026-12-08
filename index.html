@@ -364,7 +364,17 @@ const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MATH_RE = /(\$\$[\s\S]*?\$\$|\$[^$]*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/;
 function rich(t){
-  return String(t ?? '').split(MATH_RE).map((part,i) => i % 2 ? esc(part) : esc(part).replace(/\n/g,'<br>')).join('');
+  return String(t ?? '').split(MATH_RE).map((part,i) => i % 2 ? esc(part) : esc(part).replace(/\n/g,'<br>')
+    .replace(/\[u\]([\s\S]*?)\[\/u\]/g,'<u>$1</u>').replace(/\[b\]([\s\S]*?)\[\/b\]/g,'<b>$1</b>')).join('');
+}
+// Phương án được xáo khi làm bài: đổi các chữ cái A–D trong lời giải ("Đáp án B", "Chọn C", dòng "A. …") cho khớp thứ tự học sinh thấy
+function solLetters(sol, perm){
+  if (!perm || perm.join('')==='0123') return sol;
+  const L=x=>'ABCD'[perm.indexOf('ABCD'.indexOf(x))]||x;
+  return String(sol).split(MATH_RE).map((part,i)=> i%2 ? part : part
+    .replace(/((?:Đáp án|đáp án|ĐÁP ÁN|Chọn|chọn|CHỌN|Phương án|phương án)(?:\s+đúng(?:\s+là)?)?\s*:?\s*)([A-D])(?![A-Za-zÀ-ỹ])/g,(m,a,b)=>a+'\u0000'+L(b))
+    .replace(/(^|\n)(\s*[-•*]?\s*)([A-D])(?=\s*[\.:\)]\s)/g,(m,a,b,c)=>a+b+'\u0000'+L(c))
+    .replace(/\u0000/g,'')).join('');
 }
 const r2 = x => Math.round(x*100)/100;
 const r4 = x => Math.round(x*10000)/10000;
@@ -1784,7 +1794,7 @@ function reviewItem(it,i,prev){
   return `${psg}<div class="q" data-ok="${ok?1:0}"><div class="qhead"><span class="qnum">Câu ${i+1}.</span>${badge}<span class="chip">${esc(topicLabel(it.tp))}</span><span class="chip">${TYPE_SHORT[q.type]}</span><span class="chip">${LEVELS[it.lv]||''}</span><span class="small muted" style="margin-left:auto">${fmt10(it.p)}/${fmt10(it.mx)} đ</span></div>
     <div class="stem">${rich(q.stem)}</div>${liveQ?`<img class="qimg" src="${esc(liveQ)}" alt="">`:imgHtml(q,'q',it.q)}${body}
     <button class="btn ghost sm mt" data-sol="${i}">Xem lời giải chi tiết</button>
-    <div class="sol hidden" id="sol${i}"><b>Lời giải.</b><br>${rich(q.solution||'(Chưa có lời giải)')}${imgHtml(q,'s',it.q)}</div></div>`;
+    <div class="sol hidden" id="sol${i}"><b>Lời giải.</b><br>${rich(solLetters(q.solution||'(Chưa có lời giải)', q.type==='mcq'?it.perm:null))}${imgHtml(q,'s',it.q)}</div></div>`;
 }
 function barRow(label, a, extra){
   return `<div class="bar" title="${esc(label)}: ${pct(a)} ${extra?'· '+esc(extra):''}"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(label)}</div><div class="track"><div class="fill ${accClass(a)}" style="width:${Math.max(2,a*100)}%"></div></div><div class="pct">${pct(a)} <span class="muted small" style="font-weight:400">${extra||''}</span></div></div>`;
