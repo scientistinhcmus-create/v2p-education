@@ -221,7 +221,7 @@ svg.trend text{font-size:11px;fill:var(--muted)}
 .ai-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff;margin-bottom:12px}
 .ai-card.off{opacity:.45}
 /* Công thức dài / bảng không được làm tràn màn hình (điện thoại) */
-mjx-container:not([display="true"]){display:inline-block!important;max-width:100%;overflow-x:auto;overflow-y:hidden;vertical-align:middle;padding:1px 0}
+mjx-container:not([display="true"]):not(.mjwide){display:inline-block!important;max-width:100%;vertical-align:middle;padding:1px 0}
 mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden}
 .q,.opt,.prev,.card{min-width:0;overflow-wrap:anywhere}
 .opt>span:not(.lt),.opt>div{min-width:0;flex:1 1 auto}
