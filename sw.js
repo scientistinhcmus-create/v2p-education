@@ -1,7 +1,7 @@
 // Service worker của ứng dụng V2P Education.
 // Trang chính luôn lấy bản mới nhất từ mạng (để câu hỏi và tính năng mới cập nhật ngay),
 // chỉ dùng bản lưu sẵn khi mất mạng.
-const CACHE = 'v2p-app-v1';
+const CACHE = 'v2p-app-v2';
 const SHELL = ['./', './index.html', './firebase-config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -22,7 +22,7 @@ self.addEventListener('fetch', e => {
   if (!sameOrigin && !isLib) return;
   if (sameOrigin) {
     // Mạng trước – luôn có bản mới nhất
-    e.respondWith(fetch(req).then(res => { if (res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); } return res; })
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => { if (res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(req, cp)); } return res; })
       .catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html'))));
   } else {
     // Thư viện (Firebase SDK, MathJax, font): dùng bản lưu, cập nhật ngầm

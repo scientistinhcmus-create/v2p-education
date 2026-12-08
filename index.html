@@ -127,7 +127,8 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--ink2);margin:10
 .tfb.miss{border-color:var(--good);color:var(--good)}
 .short{max-width:220px;font-size:17px;font-weight:600;letter-spacing:1px}
 .layout{display:grid;grid-template-columns:1fr 250px;gap:18px;align-items:start}
-@media(max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static!important;order:-1}}
+@media(max-width:900px){.layout{display:flex;flex-direction:column;gap:14px;width:100%;max-width:100%}.layout>*{width:100%}.side{position:static!important;order:-1}}
+@media(max-width:700px){main#app{width:100%;max-width:100vw;overflow-x:hidden}}
 .side{position:sticky;top:72px}
 .navgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
 .navgrid button{border:1px solid var(--line2);background:#fff;border-radius:7px;padding:5px 0;font-size:13px;cursor:pointer;font-weight:600}
