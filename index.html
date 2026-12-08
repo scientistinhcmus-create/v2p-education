@@ -18,7 +18,7 @@ window.MathJax = {
       MathJax.startup.defaultReady();
       MathJax.startup.promise.then(() => {
         const p = window.__mjPending.splice(0);
-        p.forEach(el => { if (el.isConnected) MathJax.typesetPromise([el]).catch(()=>{}); });
+        p.forEach(el => { if (el.isConnected) MathJax.typesetPromise([el]).then(()=>mjFit(el)).catch(()=>{}); });
       });
     }
   }
@@ -127,7 +127,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--ink2);margin:10
 .tfb.miss{border-color:var(--good);color:var(--good)}
 .short{max-width:220px;font-size:17px;font-weight:600;letter-spacing:1px}
 .layout{display:grid;grid-template-columns:1fr 250px;gap:18px;align-items:start}
-@media(max-width:900px){.layout{grid-template-columns:1fr}.side{position:static!important;order:-1}}
+@media(max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static!important;order:-1}}
 .side{position:sticky;top:72px}
 .navgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
 .navgrid button{border:1px solid var(--line2);background:#fff;border-radius:7px;padding:5px 0;font-size:13px;cursor:pointer;font-weight:600}
@@ -225,7 +225,12 @@ mjx-container[display="true"]{max-width:100%;overflow-x:auto;overflow-y:hidden}
 .q,.opt,.prev,.card{min-width:0;overflow-wrap:anywhere}
 .opt>span:not(.lt),.opt>div{min-width:0;flex:1 1 auto}
 main img{max-width:100%;height:auto}
-html,body{overflow-x:clip}
+html,body{overflow-x:hidden;overflow-x:clip;max-width:100%}
+/* iPhone/Android: cột trong lưới không được nở theo hình/bảng/công thức rộng */
+.layout>*,main>*{min-width:0;max-width:100%}
+.q img,.opt img,.prev img,.sol img{max-width:100%!important;height:auto!important}
+mjx-container[display="true"],mjx-container.mjwide{display:block!important;max-width:100%;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+@media(max-width:700px){.q table:not(.tf),.prev table:not(.tf),.sol table:not(.tf){display:block;max-width:100%;overflow-x:auto}}
 .nbadge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;font-weight:700;margin-left:3px}
 @media(max-width:700px){.opts{grid-template-columns:minmax(0,1fr)}.tf,.tf tbody{display:block}.tf tr{display:grid;grid-template-columns:30px minmax(0,1fr);border-top:1px solid var(--line)}.tf td{border-top:0!important}.tf td.st{width:auto}.tf td:nth-child(3){grid-column:2;white-space:normal!important;padding-top:0}}
 @media(max-width:700px){
@@ -372,9 +377,15 @@ function typeset(el){
   if (!el) return;
   if (window.MathJax && MathJax.typesetPromise && MathJax.startup && MathJax.startup.document) {
     try { MathJax.typesetClear([el]); } catch(e){}
-    MathJax.typesetPromise([el]).catch(()=>{});
+    MathJax.typesetPromise([el]).then(()=>mjFit(el)).catch(()=>{});
   } else window.__mjPending.push(el);
 }
+// Công thức/bảng LaTeX rộng hơn màn hình điện thoại: cho cuộn ngang riêng, không đẩy cả trang rộng ra
+function mjFit(el){
+  try{ (el||document).querySelectorAll('mjx-container').forEach(c=>{ const sv=c.firstElementChild; const w=sv?sv.getBoundingClientRect().width:0; const box=(c.parentElement||c).getBoundingClientRect().width;
+    if (w>box+1) c.classList.add('mjwide'); else c.classList.remove('mjwide'); }); }catch(e){}
+}
+let _mjFitT; window.addEventListener('resize',()=>{ clearTimeout(_mjFitT); _mjFitT=setTimeout(()=>mjFit(document.getElementById('app')),300); });
 function allTopics(grade, subj){
   subj = subj || S.subj;
   const src = subj==='toan' ? (BASE_TOPICS[grade]||[]) : ((SUBJ_TOPICS[subj]||{})[grade]||[]);
