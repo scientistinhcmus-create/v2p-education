@@ -204,6 +204,14 @@ table.tbl tr.click:hover td{background:#fafbfe}
 .lb .r{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
 .lb .r.me{border-color:#ff9a4a;background:#fff7f0;box-shadow:0 0 0 2px rgba(255,140,60,.2)}
 .lb .r.top{background:#fffbea;border-color:#f5d76e}.lb .r.bot{background:#fff5f5;border-color:#f5b5b5}
+.fmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-bottom:6px}
+.fmc{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}
+.fmf{margin:8px 0 4px;font-size:16px;overflow-x:auto}.fmf.big{font-size:20px;text-align:center;margin:14px 0}
+.fmh{margin:16px 0 8px;font-size:16px}
+.fmdots{display:inline-flex;gap:2px;flex-shrink:0}.fmdots i{width:7px;height:7px;border-radius:50%;background:#e3e3ea}.fmdots i.on{background:#2bb673}
+.fmflash{background:linear-gradient(160deg,#f4f2ff,#fff);border:2px solid #d9d4ff;border-radius:18px;padding:28px 18px;min-height:180px;text-align:center;cursor:pointer;display:flex;flex-direction:column;justify-content:center;min-width:0;overflow-wrap:anywhere}
+.fmflash .t{font-size:19px;font-weight:700}.fmflash.flip{cursor:default;background:linear-gradient(160deg,#effbf4,#fff);border-color:#bfe9cf}
+.fmopts{display:flex;flex-direction:column;gap:8px}.fmo{text-align:left;width:100%}.fmo.good{border-color:var(--good)!important;background:#e9f9ef}.fmo.bad{border-color:var(--bad)!important;background:#fdecec}
 .lbtag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;font-weight:600}.lbtag.top{background:#fff3bf;color:#8a6d00}.lbtag.bot{background:#ffe3e3;color:#c92a2a}
 .lb .rk{width:30px;text-align:center;font-weight:900;font-size:16px;color:var(--muted)}
 .lb .nm{flex:1;min-width:0}.lb .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -454,6 +462,7 @@ const ROUTES = {
   'lich-su': { label:'Lịch sử làm bài', fn:()=>vHistory() },
   'diem-yeu': { label:'Điểm yếu của tôi', fn:()=>vStats(S.uid, true) },
   'video': { label:'🎬 Video bài giảng', fn:()=>vVideos(), github:true },
+  'cong-thuc': { label:'📐 Công thức', fn:()=>vFormulas(), github:true },
   'xep-hang': { label:'🏆 Xếp hạng', fn:()=>vBoard(), github:true },
   'lop-hoc': { label:'Lớp học', fn:()=>vTeacher(), teacher:true },
   'ngan-hang': { label:'Ngân hàng câu hỏi', fn:()=>vBank(), teacher:true },
@@ -1322,6 +1331,169 @@ function lbRender(){
   const sel=$('#lbCls'); if (sel) sel.onchange=e=>{ LB.cls=e.target.value; lbRender(); };
   const c=$('#lbCsv'); if (c) c.onclick=async()=>{ const t=csv(); try{ await navigator.clipboard.writeText(t); toast('Đã sao chép bảng — dán vào Google Sheet/Excel'); }catch(e){ openModal(`<h3>Sao chép đoạn sau</h3><textarea style="min-height:200px;font-family:monospace;font-size:12px">${esc(t)}</textarea><div class="row end mt"><button class="btn" onclick="closeModal()">Đóng</button></div>`); } };
   $('#lbReload').onclick=()=>vBoard();
+}
+
+/* ===================== ÔN CÔNG THỨC (config/fm_{môn} = {items:[{id,grade,topic,title,f,note,wrong[]}]}) =====================
+   Học sinh: 📖 Xem · 🃏 Thẻ ghi nhớ · 📝 Kiểm tra (chọn công thức đúng / gọi tên công thức). Mức thuộc lưu ở students/{uid}.fm {id: 0–5}.
+   Giáo viên có quyền môn: thêm, sửa, xóa, nhập nhiều dòng. */
+const FM={ data:{}, grade:0, topic:'', mode:'xem', q:'', n:10, weak:true, run:null };
+const FM_SEP='::';
+async function fmLoad(sj, force){ if (FM.data[sj] && !force) return FM.data[sj]; const d=await withRetry(()=>S.db.doc('config/fm_'+sj).get()); FM.data[sj]=(d.exists&&Array.isArray(d.data().items))?d.data().items:[]; return FM.data[sj]; }
+async function fmSave(sj, items){ await withRetry(()=>S.db.doc('config/fm_'+sj).set({items, updatedAt:Date.now()})); FM.data[sj]=items; }
+function fmBox(id){ const m=(S.me&&S.me.fm)||{}; return +m[id]||0; }
+async function fmPersist(ch){ if (S.isTeacher || MODE!=='github' || !Object.keys(ch).length) return; try{ await saveMe(d=>{ d.fm=d.fm||{}; Object.assign(d.fm, ch); }); }catch(e){ console.warn('fm',e); } }
+function fmDots(b){ return `<span class="fmdots" title="Mức thuộc ${b}/5">${[1,2,3,4,5].map(i=>`<i class="${i<=b?'on':''}"></i>`).join('')}</span>`; }
+function fmList(){ const sj=S.subj, all=FM.data[sj]||[]; return all.filter(x=>+x.grade===FM.grade && (!FM.topic || x.topic===FM.topic)); }
+function fmTopicName(k){ return k ? topicName(k) : 'Khác'; }
+async function vFormulas(){
+  const app=$('#app'), sj=S.subj; FM.run=null;
+  app.innerHTML=`<h1>📐 Ôn công thức – ${esc(SUBJECTS[sj].name)}</h1><p class="sub">Xem nhanh, lật thẻ ghi nhớ và tự kiểm tra công thức theo từng chủ đề.</p><div id="fmBox"><div class="empty"><span class="spin"></span> Đang tải…</div></div>`;
+  try{ await fmLoad(sj); }catch(e){ $('#fmBox').innerHTML=`<div class="banner">Chưa tải được công thức (${esc(errMsg(e))}).</div>`; return; }
+  if (!FM.grade){ const g=skGrade(S.me&&S.me.className); FM.grade = g || +S.setup.grade || 12; }
+  fmRender();
+}
+function fmRender(){
+  const box=$('#fmBox'); if (!box) return; const sj=S.subj, all=FM.data[sj]||[], edit=canEditSubj(sj)&&MODE==='github';
+  const gItems=all.filter(x=>+x.grade===FM.grade);
+  const tps=allTopics(FM.grade, sj); const used=new Set(gItems.map(x=>x.topic||''));
+  const tOpts=[...tps.filter(t=>used.has(t.key)||edit), ...(used.has('')?[{key:'',name:'Khác'}]:[])];
+  if (FM.topic && !tOpts.some(t=>t.key===FM.topic)) FM.topic='';
+  const list=fmList(); const known=list.filter(x=>fmBox(x.id)>=3).length;
+  let body='';
+  if (!list.length) body=`<div class="card empty">${gItems.length?'Chủ đề này chưa có công thức.':'Chưa có công thức nào cho lớp '+FM.grade+'.'}${edit?' Bấm <b>+ Thêm công thức</b> hoặc <b>📥 Nhập nhiều</b> để soạn.':' Thầy cô sẽ cập nhật sớm nhé!'}</div>`;
+  else if (FM.mode==='xem'){
+    const q=FM.q.trim().toLowerCase(); const vis=list.filter(x=>!q || (x.title+' '+x.f+' '+(x.note||'')).toLowerCase().includes(q));
+    const groups={}; vis.forEach(x=>{ (groups[x.topic||'']=groups[x.topic||'']||[]).push(x); });
+    const order=[...tps.map(t=>t.key),''].filter(k=>groups[k]);
+    body = vis.length ? order.map(k=>`<h3 class="fmh">${esc(fmTopicName(k))} <span class="small muted">· ${groups[k].length}</span></h3><div class="fmgrid">${groups[k].map(x=>`<div class="fmc">
+        <div class="row between" style="gap:6px;align-items:flex-start"><b>${rich(x.title)}</b>${S.isTeacher?'':fmDots(fmBox(x.id))}</div>
+        <div class="fmf">${rich(x.f)}</div>${x.note?`<div class="small muted">${rich(x.note)}</div>`:''}
+        ${edit?`<div class="row end" style="gap:4px;margin-top:6px"><button class="btn ghost sm" data-fe="${esc(x.id)}">✏️ Sửa</button><button class="btn ghost sm" data-fd="${esc(x.id)}">🗑</button></div>`:''}</div>`).join('')}</div>`).join('')
+      : '<div class="card empty">Không tìm thấy công thức phù hợp.</div>';
+  } else if (FM.mode==='the') body=fmCardHtml(list);
+  else body=fmQuizHtml(list);
+  box.innerHTML=`<div class="row mb" style="gap:8px;flex-wrap:wrap">
+      <div class="seg">${[10,11,12].map(g=>`<button data-fg="${g}" class="${FM.grade===g?'on':''}">Lớp ${g}</button>`).join('')}</div>
+      <select id="fmTp" style="width:auto;max-width:100%"><option value="">Tất cả chủ đề (${gItems.length})</option>${tOpts.map(t=>`<option value="${esc(t.key)}" ${FM.topic===t.key?'selected':''}>${esc(t.name)} (${gItems.filter(x=>(x.topic||'')===t.key).length})</option>`).join('')}</select>
+      <div class="seg"><button data-fm="xem" class="${FM.mode==='xem'?'on':''}">📖 Xem</button><button data-fm="the" class="${FM.mode==='the'?'on':''}">🃏 Thẻ nhớ</button><button data-fm="kt" class="${FM.mode==='kt'?'on':''}">📝 Kiểm tra</button></div>
+      ${edit?'<span style="margin-left:auto" class="row" ><button class="btn sm" id="fmAdd">+ Thêm công thức</button> <button class="btn ghost sm" id="fmImp">📥 Nhập nhiều</button></span>':''}</div>
+    ${FM.mode==='xem'&&list.length?`<div class="row mb" style="gap:8px;flex-wrap:wrap"><input type="text" id="fmQ" placeholder="Tìm công thức…" value="${esc(FM.q)}" style="flex:1;min-width:160px">${S.isTeacher?'':`<span class="chip">Đã thuộc ${known}/${list.length}</span>`}</div>`:''}
+    <div id="fmBody">${body}</div>`;
+  $$('[data-fg]').forEach(b=>b.onclick=()=>{ FM.grade=+b.dataset.fg; FM.topic=''; FM.run=null; fmRender(); });
+  $('#fmTp').onchange=e=>{ FM.topic=e.target.value; FM.run=null; fmRender(); };
+  $$('[data-fm]').forEach(b=>b.onclick=()=>{ FM.mode=b.dataset.fm; FM.run=null; fmRender(); });
+  const qi=$('#fmQ'); if (qi) qi.oninput=e=>{ FM.q=e.target.value; clearTimeout(qi._t); qi._t=setTimeout(()=>{ fmRender(); const n=$('#fmQ'); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } },350); };
+  if (edit){ $('#fmAdd').onclick=()=>fmEditor({grade:FM.grade, topic:FM.topic}); $('#fmImp').onclick=fmImport;
+    $$('[data-fe]').forEach(b=>b.onclick=()=>fmEditor((FM.data[sj]||[]).find(x=>x.id===b.dataset.fe)));
+    $$('[data-fd]').forEach(b=>b.onclick=async()=>{ const x=(FM.data[sj]||[]).find(y=>y.id===b.dataset.fd); if (!x || !await ask(`Xóa công thức "<b>${esc(x.title)}</b>"?`,'Xóa')) return; try{ await fmLoad(sj,true); await fmSave(sj, FM.data[sj].filter(y=>y.id!==x.id)); toast('Đã xóa'); fmRender(); }catch(e){ toast(errMsg(e)); } }); }
+  fmBind(list);
+  typeset(box);
+}
+/* ---- Thẻ ghi nhớ ---- */
+function fmCardHtml(list){
+  if (!FM.run || FM.run.kind!=='the'){ const pool=[...list].sort((a,b)=>fmBox(a.id)-fmBox(b.id)||Math.random()-.5); FM.run={kind:'the', pool, i:0, flip:false, ch:{}, ok:0}; }
+  const R=FM.run;
+  if (R.i>=R.pool.length) return `<div class="card" style="text-align:center"><div style="font-size:40px">🎉</div><h2>Xong ${R.pool.length} thẻ!</h2><p>Em nhớ <b>${R.ok}</b>/${R.pool.length} công thức. Thẻ chưa nhớ sẽ được đưa lên trước ở lần sau.</p><div class="row" style="justify-content:center;gap:8px"><button class="btn" id="fmAgain">Ôn lại</button><button class="btn acc" id="fmToQuiz">📝 Kiểm tra ngay</button></div></div>`;
+  const x=R.pool[R.i];
+  return `<div class="small muted mb">Thẻ ${R.i+1}/${R.pool.length} · ${esc(fmTopicName(x.topic))} ${S.isTeacher?'':fmDots(fmBox(x.id))}</div>
+    <div class="fmflash ${R.flip?'flip':''}" id="fmFlip"><div class="t">${rich(x.title)}</div>
+      ${R.flip?`<div class="fmf big">${rich(x.f)}</div>${x.note?`<div class="small muted">${rich(x.note)}</div>`:''}`:'<div class="small muted" style="margin-top:14px">Nhớ lại công thức rồi chạm để lật thẻ 👆</div>'}</div>
+    ${R.flip?`<div class="row" style="justify-content:center;gap:10px;margin-top:12px"><button class="btn ghost" id="fmNo">😕 Chưa nhớ</button><button class="btn acc" id="fmYes">😀 Nhớ rồi</button></div>`:`<div class="row" style="justify-content:center;margin-top:12px"><button class="btn" id="fmShow">Lật thẻ</button></div>`}`;
+}
+/* ---- Kiểm tra ---- */
+function fmMakeQ(x, list, allSubj){
+  const same=list.filter(y=>y.id!==x.id), grade=allSubj.filter(y=>y.id!==x.id && +y.grade===+x.grade);
+  const norm=s=>String(s).replace(/\s+/g,'');
+  const byName = !(x.wrong&&x.wrong.length) && same.length>=3 && Math.random()<.35;
+  if (byName){ const opts=[x.title]; for (const y of shuffle(same).concat(shuffle(grade))){ if (opts.length>=4) break; if (!opts.some(o=>norm(o)===norm(y.title))) opts.push(y.title); }
+    if (opts.length>=3){ const o=shuffle(opts); return { x, kind:'name', stem:x.f, opts:o, ans:o.indexOf(x.title) }; } }
+  const opts=[x.f]; (x.wrong||[]).forEach(w=>{ if (opts.length<4 && w && !opts.some(o=>norm(o)===norm(w))) opts.push(w); });
+  for (const y of shuffle(same.filter(y=>y.topic===x.topic)).concat(shuffle(same), shuffle(grade))){ if (opts.length>=4) break; if (!opts.some(o=>norm(o)===norm(y.f))) opts.push(y.f); }
+  const o=shuffle(opts); return { x, kind:'f', stem:x.title, opts:o, ans:o.indexOf(x.f) };
+}
+function fmQuizHtml(list){
+  const R=FM.run;
+  if (!R || R.kind!=='kt') return `<div class="card"><h2 style="margin-top:0">📝 Kiểm tra công thức</h2>
+    <p class="small muted">Mỗi câu: chọn công thức đúng với tên cho trước, hoặc gọi tên một công thức. Sai câu nào, công thức đó được hỏi lại nhiều hơn ở lần sau.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><label class="small">Số câu</label><div class="seg">${[10,20,0].map(n=>`<button data-fn="${n}" class="${FM.n===n?'on':''}">${n||'Tất cả ('+list.length+')'}</button>`).join('')}</div>
+      ${S.isTeacher?'':`<label class="small"><input type="checkbox" id="fmWeak" ${FM.weak?'checked':''}> Ưu tiên công thức chưa thuộc</label>`}</div>
+    <div class="row end mt"><button class="btn acc" id="fmStart" ${list.length<2?'disabled':''}>Bắt đầu</button></div>${list.length<2?'<p class="small muted">Cần ít nhất 2 công thức để kiểm tra.</p>':''}</div>`;
+  if (R.i>=R.qs.length){ const sc=R.qs.filter(q=>q.ok).length; const wrong=R.qs.filter(q=>!q.ok);
+    return `<div class="card" style="text-align:center"><div style="font-size:40px">${sc===R.qs.length?'🏆':sc/R.qs.length>=.7?'🎉':'💪'}</div><h2>Đúng ${sc}/${R.qs.length} câu</h2>
+      ${wrong.length?`<div style="text-align:left"><b>Cần ôn lại:</b>${wrong.map(q=>`<div class="fmc" style="margin-top:8px"><b>${rich(q.x.title)}</b><div class="fmf">${rich(q.x.f)}</div>${q.x.note?`<div class="small muted">${rich(q.x.note)}</div>`:''}</div>`).join('')}</div>`:'<p>Tuyệt vời, em thuộc hết rồi!</p>'}
+      <div class="row" style="justify-content:center;gap:8px;margin-top:12px"><button class="btn" id="fmAgain">Làm lượt mới</button>${wrong.length?'<button class="btn ghost" id="fmRetry">Làm lại câu sai</button>':''}</div></div>`; }
+  const q=R.qs[R.i];
+  return `<div class="row between small muted mb"><span>Câu ${R.i+1}/${R.qs.length} · ${esc(fmTopicName(q.x.topic))}</span><span>Đúng ${R.qs.filter(z=>z.ok).length}</span></div>
+    <div class="card"><div class="small muted">${q.kind==='f'?'Chọn công thức đúng:':'Đây là công thức gì?'}</div><div class="${q.kind==='f'?'':'fmf big'}" style="font-size:${q.kind==='f'?'17px':''};font-weight:${q.kind==='f'?600:400};margin:6px 0 12px">${rich(q.stem)}</div>
+      <div class="fmopts">${q.opts.map((o,i)=>{ const st=q.pick==null?'':i===q.ans?'good':i===q.pick?'bad':''; return `<button class="opt fmo ${st}" data-fo="${i}" ${q.pick!=null?'disabled':''}><b>${'ABCD'[i]}.</b> <span>${rich(o)}</span></button>`; }).join('')}</div>
+      ${q.pick!=null?`<div class="prev small mt">${q.ok?'✅ Chính xác!':'❌ Chưa đúng.'} <b>${rich(q.x.title)}</b>: ${rich(q.x.f)}${q.x.note?'<br>'+rich(q.x.note):''}</div><div class="row end mt"><button class="btn acc" id="fmNext">${R.i+1<R.qs.length?'Câu tiếp →':'Xem kết quả'}</button></div>`:''}</div>`;
+}
+function fmBind(list){
+  const sj=S.subj, all=FM.data[sj]||[], R=FM.run;
+  const fin=()=>{ if (R && !R.saved){ R.saved=true; fmPersist(R.ch); if (S.me){ S.me.fm=S.me.fm||{}; Object.assign(S.me.fm, R.ch); } } };
+  const ag=$('#fmAgain'); if (ag) ag.onclick=()=>{ FM.run=null; fmRender(); };
+  const tq=$('#fmToQuiz'); if (tq) tq.onclick=()=>{ FM.mode='kt'; FM.run=null; fmRender(); };
+  if (R && R.kind==='the'){
+    if (R.i>=R.pool.length) fin();
+    const flip=()=>{ R.flip=true; fmRender(); };
+    const f=$('#fmFlip'); if (f && !R.flip) f.onclick=flip; const sh=$('#fmShow'); if (sh) sh.onclick=flip;
+    const mark=ok=>{ const x=R.pool[R.i], b=fmBox(x.id); R.ch[x.id]= ok?Math.min(5,b+1):0; if (S.me){ S.me.fm=S.me.fm||{}; S.me.fm[x.id]=R.ch[x.id]; } if (ok) R.ok++; R.i++; R.flip=false; fmRender(); };
+    const y=$('#fmYes'); if (y) y.onclick=()=>mark(true); const n=$('#fmNo'); if (n) n.onclick=()=>mark(false);
+  }
+  $$('[data-fn]').forEach(b=>b.onclick=()=>{ FM.n=+b.dataset.fn; fmRender(); });
+  const w=$('#fmWeak'); if (w) w.onchange=e=>{ FM.weak=e.target.checked; };
+  const st=$('#fmStart'); if (st) st.onclick=()=>{ let pool=shuffle(list); if (FM.weak && !S.isTeacher) pool.sort((a,b)=>fmBox(a.id)-fmBox(b.id)); if (FM.n) pool=pool.slice(0,FM.n);
+    FM.run={kind:'kt', qs:shuffle(pool).map(x=>fmMakeQ(x, list, all)), i:0, ch:{}}; fmRender(); };
+  if (R && R.kind==='kt'){
+    if (R.i>=R.qs.length) fin();
+    const rt=$('#fmRetry'); if (rt) rt.onclick=()=>{ const xs=R.qs.filter(q=>!q.ok).map(q=>q.x); FM.run={kind:'kt', qs:shuffle(xs).map(x=>fmMakeQ(x, list, all)), i:0, ch:{}}; fmRender(); };
+    $$('[data-fo]').forEach(b=>b.onclick=()=>{ const q=R.qs[R.i]; if (q.pick!=null) return; q.pick=+b.dataset.fo; q.ok=q.pick===q.ans; const bx=R.ch[q.x.id]!=null?R.ch[q.x.id]:fmBox(q.x.id); R.ch[q.x.id]= q.ok?Math.min(5,bx+1):0; fmRender(); });
+    const nx=$('#fmNext'); if (nx) nx.onclick=()=>{ R.i++; fmRender(); window.scrollTo({top:0,behavior:'smooth'}); };
+  }
+}
+/* ---- Giáo viên: soạn ---- */
+function fmEditor(x){
+  const sj=S.subj; x={ id:'', grade:FM.grade, topic:'', title:'', f:'', note:'', wrong:[], ...(x||{}) };
+  const topSel=g=>`<option value="">Khác</option>${allTopics(g, sj).map(t=>`<option value="${esc(t.key)}" ${t.key===x.topic?'selected':''}>${esc(t.name)}</option>`).join('')}`;
+  openModal(`<h2>${x.id?'Sửa':'Thêm'} công thức – ${esc(SUBJECTS[sj].name)}</h2>
+    <div class="grid g2" style="gap:8px"><div><label class="f">Lớp</label><select id="feG">${[10,11,12].map(g=>`<option ${+x.grade===g?'selected':''}>${g}</option>`).join('')}</select></div><div><label class="f">Chủ đề</label><select id="feT">${topSel(+x.grade)}</select></div></div>
+    <label class="f">Tên công thức (mặt trước thẻ)</label><input type="text" id="feTi" value="${esc(x.title)}" placeholder="VD: Đạo hàm của sin x">
+    <label class="f">Công thức (viết LaTeX trong $…$)</label><textarea id="feF" style="min-height:70px;font-family:monospace" placeholder="VD: $(\\sin x)' = \\cos x$">${esc(x.f)}</textarea>
+    <label class="f">Ghi chú / điều kiện (không bắt buộc)</label><input type="text" id="feN" value="${esc(x.note||'')}" placeholder="VD: với x > 0">
+    <label class="f">Phương án sai để kiểm tra (không bắt buộc, mỗi dòng một phương án)</label><textarea id="feW" style="min-height:60px;font-family:monospace" placeholder="$(\\sin x)' = -\\cos x$">${esc((x.wrong||[]).join('\n'))}</textarea>
+    <div class="small muted mt">Xem trước:</div><div class="fmc" id="fePv"></div>
+    <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Hủy</button><button class="btn" id="feSave">Lưu</button></div>`, true);
+  const pv=()=>{ const p=$('#fePv'); if (!p) return; p.innerHTML=`<b>${rich($('#feTi').value)}</b><div class="fmf">${rich($('#feF').value)}</div>${$('#feN').value?`<div class="small muted">${rich($('#feN').value)}</div>`:''}${$('#feW').value.trim()?`<div class="small muted" style="margin-top:6px">Phương án sai: ${$('#feW').value.split('\n').filter(s=>s.trim()).map(s=>rich(s)).join(' · ')}</div>`:''}`; typeset(p); };
+  let t; ['#feTi','#feF','#feN','#feW'].forEach(s=>$(s).oninput=()=>{ clearTimeout(t); t=setTimeout(pv,400); }); pv();
+  $('#feG').onchange=e=>{ $('#feT').innerHTML=topSel(+e.target.value); };
+  $('#feSave').onclick=async()=>{ const o={ id:x.id||newId('f'), grade:+$('#feG').value, topic:$('#feT').value, title:$('#feTi').value.trim(), f:$('#feF').value.trim(), note:$('#feN').value.trim(), wrong:$('#feW').value.split('\n').map(s=>s.trim()).filter(Boolean), at:Date.now() };
+    if (!o.title || !o.f){ toast('Cần nhập tên và công thức'); return; }
+    $('#feSave').disabled=true;
+    try{ const cur=await fmLoad(sj,true); const i=cur.findIndex(y=>y.id===o.id); const next=[...cur]; if (i>=0) next[i]=o; else next.push(o); await fmSave(sj, next); closeModal(); toast('Đã lưu công thức'); FM.grade=o.grade; fmRender(); }
+    catch(e){ toast(errMsg(e)); $('#feSave').disabled=false; } };
+}
+function fmImport(){
+  const sj=S.subj;
+  const topSel=g=>`<option value="">Khác</option>${allTopics(g, sj).map(t=>`<option value="${esc(t.key)}" ${t.key===FM.topic?'selected':''}>${esc(t.name)}</option>`).join('')}`;
+  openModal(`<h2>📥 Nhập nhiều công thức – ${esc(SUBJECTS[sj].name)}</h2>
+    <p class="small muted">Mỗi dòng một công thức: <code>Tên ${FM_SEP} Công thức ${FM_SEP} Ghi chú ${FM_SEP} Sai 1 ;; Sai 2</code> (ghi chú và phương án sai có thể bỏ trống). Dòng bắt đầu bằng <code>#</code> đổi chủ đề, ví dụ <code># 12-tichphan</code>. Cũng nhận JSON xuất từ trang này.</p>
+    <div class="grid g2" style="gap:8px"><div><label class="f">Lớp</label><select id="fiG">${[10,11,12].map(g=>`<option ${FM.grade===g?'selected':''}>${g}</option>`).join('')}</select></div><div><label class="f">Chủ đề mặc định</label><select id="fiT">${topSel(FM.grade)}</select></div></div>
+    <textarea id="fiTa" style="min-height:220px;font-family:monospace;font-size:13px" placeholder="Đạo hàm của sin x ${FM_SEP} $(\\sin x)'=\\cos x$ ${FM_SEP} ${FM_SEP} $(\\sin x)'=-\\cos x$"></textarea>
+    <div class="small muted" id="fiMsg"></div>
+    <div class="row end mt"><button class="btn ghost" id="fiExp">Xuất JSON hiện có</button><button class="btn ghost" onclick="closeModal()">Hủy</button><button class="btn" id="fiOk">Nhập</button></div>`, true);
+  $('#fiG').onchange=e=>{ $('#fiT').innerHTML=topSel(+e.target.value); };
+  $('#fiExp').onclick=()=>{ $('#fiTa').value=JSON.stringify(FM.data[sj]||[], null, 1); };
+  const parse=()=>{ const g=+$('#fiG').value; let tp=$('#fiT').value; const txt=$('#fiTa').value.trim(); if (!txt) return [];
+    if (/^\s*\[/.test(txt)){ const a=JSON.parse(txt); return a.filter(o=>o&&o.title&&o.f).map(o=>({ id:o.id||newId('f'), grade:+o.grade||g, topic:o.topic!=null?o.topic:tp, title:String(o.title), f:String(o.f), note:String(o.note||''), wrong:Array.isArray(o.wrong)?o.wrong.map(String):[], at:Date.now() })); }
+    const out=[]; txt.split('\n').forEach(l=>{ l=l.trim(); if (!l) return; if (l.startsWith('#')){ tp=l.slice(1).trim(); return; }
+      const p=l.split(FM_SEP).map(s=>s.trim()); if (p.length<2 || !p[0] || !p[1]) return;
+      out.push({ id:newId('f'), grade:g, topic:tp, title:p[0], f:p[1], note:p[2]||'', wrong:(p[3]||'').split(';;').map(s=>s.trim()).filter(Boolean), at:Date.now() }); });
+    return out; };
+  $('#fiTa').oninput=()=>{ try{ $('#fiMsg').textContent=`Đọc được ${parse().length} công thức.`; }catch(e){ $('#fiMsg').textContent='JSON chưa đúng định dạng'; } };
+  $('#fiOk').onclick=async()=>{ let arr; try{ arr=parse(); }catch(e){ toast('JSON chưa đúng định dạng'); return; } if (!arr.length){ toast('Chưa đọc được công thức nào'); return; }
+    $('#fiOk').disabled=true;
+    try{ const cur=await fmLoad(sj,true); const ids=new Set(arr.map(o=>o.id)); const next=cur.filter(y=>!ids.has(y.id)).concat(arr); await fmSave(sj, next); closeModal(); toast(`Đã nhập ${arr.length} công thức`); fmRender(); }
+    catch(e){ toast(errMsg(e)); $('#fiOk').disabled=false; } };
 }
 
 /* ===================== VIDEO BÀI GIẢNG (đọc trực tiếp từ Google Sheet của thầy) ===================== */
