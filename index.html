@@ -431,7 +431,7 @@ function tblChart(head, rows){
   if (rows.length<2 && ser.length<3) return '';
   // bảng ngang (dòng đầu là nhóm/khoảng, 1 dòng số liệu) → đổi chiều
   let cats=rows.map(r=>r[0]), S=ser, V=vals;
-  if (rows.length<=2 && ser.length>=3){ cats=ser; S=rows.map(r=>r[0]); V=ser.map((_,j)=>rows.map((r,i)=>vals[i][j])); }
+  if (rows.length<=2 && ser.length>=3){ cats=ser; S=rows.map(r=>r[0]); V=ser.map((_,j)=>rows.map((r,i)=>vals[i][j])); if (new Set(S.map(unitOf)).size>1) return ''; }
   const nS=S.length, nC=cats.length; if (nC>12||nS>6) return '';
   const mx=Math.max(...V.flat()); if (!(mx>0)) return '';
   // nhãn trục ngang: nới rộng biểu đồ theo độ dài nhãn, nhãn dài thì xuống dòng (tối đa 3 dòng)
