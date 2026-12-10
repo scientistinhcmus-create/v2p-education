@@ -718,7 +718,7 @@ async function initGithub(){
     if (S.isTeacher && MODE==='github'){ try{ JSON.parse(localStorage.getItem('v2p-packdirty')||'[]').forEach(g=>S.packDirty.add(+g)); }catch(_){} if (S.packDirty.size) packSchedule(5000); }
     examCheckPending(true);
     setTimeout(skRemind, 7000);
-    if (!S.isTeacher && S.me && S.me.name) setTimeout(async()=>{ await skMigrate(); lbPush(S.me); }, 3000);
+    if (!S.isTeacher && S.me && S.me.name) setTimeout(async()=>{ await skMigrate(); await skRepair(); lbPush(S.me); }, 3000);
     const start=location.hash.slice(1);
     await go(routeOk(start) ? start : (S.isTeacher ? 'lop-hoc' : 'luyen-tap'), true);
   });
@@ -1409,6 +1409,12 @@ function skGrade(c){ const m=String(c||'').match(/(?:^|\D)(1[012])(?!\d)/); retu
 async function skAttempts(uid){ const since=Date.now()-130*86400000; const snap=await withRetry(()=>S.db.collection(`students/${uid}/attempts`).where('at','>=',since).get()); return snap.docs.map(x=>x.data()).filter(a=>a&&a.at).sort((a,b)=>a.at-b.at); }
 // Lần đầu sau khi đổi sang chuỗi theo môn: dựng lại từ các bài đã làm (130 ngày gần nhất)
 let SK_MIG=null;
+// Chuỗi từng môn thiếu ngày mà chuỗi chung có (vd. nộp bài từ một tab mở từ trước khi trang cập nhật) → dựng lại từ các bài đã làm
+function skNeedsRepair(d){ if (!d || !d.streaks || !d.streak || !Array.isArray(d.streak.days)) return false;
+  const lim=skAdd(skDay(),-120), u=new Set(Object.values(d.streaks).flatMap(x=>(x&&x.days)||[]));
+  return d.streak.days.some(x=>x>=lim && !u.has(x)); }
+async function skRepair(){ if (MODE!=='github' || S.isTeacher || !S.uid || !skNeedsRepair(S.me)) return;
+  try{ const ss=skBuildSubj(await skAttempts(S.uid)); const dS=await saveMe(d=>{ Object.entries(ss).forEach(([sj,x])=>{ const o=(d.streaks||{})[sj]; if (!o || (x.days||[]).length>(o.days||[]).length) { d.streaks=d.streaks||{}; d.streaks[sj]=x; } }); }); lbPush(dS); renderNav(); }catch(e){ console.warn('streak repair',e); } }
 function skMigrate(){ if (MODE!=='github' || S.isTeacher || !S.uid || !S.me || S.me.streaks) return Promise.resolve();
   return SK_MIG || (SK_MIG=(async()=>{ try{ const atts=await skAttempts(S.uid); const ss=skBuildSubj(atts); await saveMe(d=>{ if (!d.streaks) d.streaks=ss; }); renderNav(); }catch(e){ console.warn('streak migrate',e); SK_MIG=null; } })()); }
 function skHoursLeft(){ const now=new Date(); const vn=new Date(now.toLocaleString('en-US',{timeZone:'Asia/Ho_Chi_Minh'})); return Math.max(0, 24-vn.getHours()-(vn.getMinutes()>0?1:0)) + (vn.getMinutes()>0?(60-vn.getMinutes())/60:0); }
