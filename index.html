@@ -2745,7 +2745,8 @@ async function buildFromBlueprint(bp){
     const pick=c.map(q=>({q,k:Math.pow(Math.random(),1/weightOf(q,S.setup.adaptive))})).sort((a,b)=>b.k-a.k)[0].q;
     if (pick.gid && byGid[pick.gid] && byGid[pick.gid].length>1){
       // câu dùng chung đoạn văn: lấy cả cụm, dùng thay cho các vị trí kế tiếp cùng dạng – chủ đề
-      const grp=byGid[pick.gid].slice().sort((a,b)=>(a.gi||0)-(b.gi||0)).filter(q=>!used.has(q.id));
+      let room=1; for (let k=si+1; k<bp.slots.length && bp.slots[k].type===s.type && bp.slots[k].topic===s.topic; k++) room++;
+      const grp=byGid[pick.gid].slice().sort((a,b)=>(a.gi||0)-(b.gi||0)).filter(q=>!used.has(q.id)).slice(0, Math.max(1,room));
       grp.forEach(q=>{ used.add(q.id); items.push(mkItem(q)); });
       let k=si+1, extra=grp.length-1; while (extra>0 && k<bp.slots.length && bp.slots[k].type===s.type && bp.slots[k].topic===s.topic){ skip++; extra--; k++; }
     } else { used.add(pick.id); items.push(mkItem(pick)); }
