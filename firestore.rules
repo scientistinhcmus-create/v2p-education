@@ -38,6 +38,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Gói ngân hàng câu hỏi (bản sao nén để học sinh tải nhanh, tốn ít lượt đọc)
+    match /bankpack/{pid} {
+      allow read: if canStudy();
+      allow write: if isAdmin();
+    }
+
     // Cấu hình (chủ đề tự thêm, phiên bản ngân hàng, cấu trúc đề)
     match /config/{cid} {
       allow read: if signedIn();

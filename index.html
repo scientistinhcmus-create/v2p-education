@@ -715,6 +715,7 @@ async function initGithub(){
     }
     await loadCommon();
     S.ready=true;
+    if (S.isTeacher && MODE==='github'){ try{ JSON.parse(localStorage.getItem('v2p-packdirty')||'[]').forEach(g=>S.packDirty.add(+g)); }catch(_){} if (S.packDirty.size) packSchedule(5000); }
     examCheckPending(true);
     setTimeout(skRemind, 7000);
     if (!S.isTeacher && S.me && S.me.name) setTimeout(async()=>{ await skMigrate(); lbPush(S.me); }, 3000);
@@ -787,17 +788,31 @@ async function idbGet(k){ try{ const db=await idbOpen(); return await new Promis
 async function idbSet(k,v){ try{ const db=await idbOpen(); await new Promise((res)=>{ const tx=db.transaction('kv','readwrite'); tx.objectStore('kv').put(v,k); tx.oncomplete=()=>res(); tx.onerror=()=>res(); tx.onabort=()=>res(); }); }catch(e){} }
 async function loadBank(grade, force){
   if (S.bank[grade] && !force) return S.bank[grade];
+  if (S.bank[grade] && S.packDirty && S.packDirty.has(+grade)) return S.bank[grade]; // đang có thay đổi chưa đóng gói: bản trong máy là mới nhất
   if (!S.db) throw {message:'Chưa kết nối cơ sở dữ liệu'};
   if (MODE==='github'){
-    // Bộ nhớ đệm trên máy học sinh: chỉ tải lại khi giáo viên đã thay đổi ngân hàng (tiết kiệm hạn mức miễn phí của Firebase)
-    let ver=0; try{ const v=await withRetry(()=>S.db.doc('config/bankver').get()); ver=(v.exists && v.data()['g'+grade]) || 0; }catch(e){}
-    if (!force && ver){
-      const c=await idbGet('bank-'+grade); if (c && c.ver===ver && Array.isArray(c.list)){ S.bank[grade]=c.list; return c.list; }
-      try{ const o=JSON.parse(localStorage.getItem('v2p-bank-'+grade)||'null'); if (o && o.ver===ver && Array.isArray(o.list)){ S.bank[grade]=o.list; idbSet('bank-'+grade,o); return o.list; } }catch(e){}
+    // Kho được gom thành "gói" (bankpack): tải cả khối chỉ tốn ~vài lượt đọc thay vì mỗi câu 1 lượt.
+    // Hết hạn mức / mất mạng → dùng kho đã lưu trên máy (có thể cũ hơn), hôm sau tự cập nhật.
+    try {
+      const list = await packLoad(grade);
+      if (list){ S.bank[grade]=list; return list; }
+    } catch(e){
+      const c=await idbGet('bank-'+grade);
+      if (c && Array.isArray(c.list)){ S.bank[grade]=c.list; S.packBase[grade]={ver:c.ver||0, m:packMap(c.list)}; bankStaleNote(); return c.list; }
+      if (!(e && e.noPack)) throw e;
     }
-    const snap = await withRetry(()=>S.db.collection('bank').where('grade','==',+grade).get());
-    S.bank[grade] = snap.docs.map(d=>({...d.data(), id:d.id}));
-    if (ver){ await idbSet('bank-'+grade, {ver, list:S.bank[grade]}); try{ localStorage.removeItem('v2p-bank-'+grade); }catch(_){} }
+    // Chưa có gói (hoặc máy không giải nén được): cách cũ – tải từng câu
+    let ver=0; try{ const v=await withRetry(()=>S.db.doc('config/bankver').get()); ver=(v.exists && v.data()['g'+grade]) || 0; }catch(e){}
+    try {
+      const snap = await withRetry(()=>S.db.collection('bank').where('grade','==',+grade).get());
+      S.bank[grade] = snap.docs.map(d=>({...d.data(), id:d.id}));
+    } catch(e){
+      const c=await idbGet('bank-'+grade);
+      if (c && Array.isArray(c.list)){ S.bank[grade]=c.list; bankStaleNote(); return c.list; }
+      throw e;
+    }
+    S.packBase[grade]={ver:0, m:packMap(S.bank[grade])};
+    if (ver) await idbSet('bank-'+grade, {ver:'v'+ver, list:S.bank[grade]});
     return S.bank[grade];
   }
   const out=[]; let last='';
@@ -853,6 +868,110 @@ async function bumpBank(grades){
   if (MODE!=='github') return;
   const o={}; [...new Set(grades)].forEach(g=>{ if(g) o['g'+g]=Date.now(); });
   try { await S.db.doc('config/bankver').set(o, {merge:true}); } catch(e){}
+  Object.keys(o).forEach(k=>S.packDirty.add(+k.slice(1)));
+  packDirtySave(); packSchedule();
+}
+
+/* ---- Gói ngân hàng câu hỏi (bankpack) ----
+   bankpack/g{khối} = {ver, parts, n, z}; bankpack/g{khối}_{i} = {ver, b: Blob}. Mỗi phần ≤ 900 KB, nén gzip.
+   Bảng bank vẫn là dữ liệu gốc; gói chỉ là bản sao để học sinh tải nhanh và rẻ. */
+S.packBase = {}; S.packDirty = new Set(); S.packTimer = null; S.packBusy = false;
+const PACK_CHUNK = 900000;
+function packMap(list){ const m=new Map(); (list||[]).forEach(q=>m.set(q.id, q.updatedAt||0)); return m; }
+function packDirtySave(){ try{ localStorage.setItem('v2p-packdirty', JSON.stringify([...S.packDirty])); }catch(_){} }
+function packSchedule(ms=4000){ clearTimeout(S.packTimer); S.packTimer=setTimeout(packFlush, ms); }
+let _staleShown=false;
+function bankStaleNote(){ if(_staleShown) return; _staleShown=true; setTimeout(()=>toast('Đang dùng kho câu hỏi đã lưu trên máy (hệ thống tạm quá tải). Câu mới sẽ có vào lần sau.', 6000), 800); }
+async function gzipBytes(str){
+  const u=new TextEncoder().encode(str);
+  if (typeof CompressionStream==='undefined') return {z:'raw', b:u};
+  const buf=await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  return {z:'gzip', b:new Uint8Array(buf)};
+}
+async function gunzipText(bytes, z){
+  if (z==='raw') return new TextDecoder().decode(bytes);
+  if (typeof DecompressionStream==='undefined') throw {noPack:true, message:'Trình duyệt quá cũ'};
+  return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+async function packFetch(grade, meta){
+  const parts=[];
+  for (let i=0;i<meta.parts;i++){
+    const d=await withRetry(()=>S.db.doc('bankpack/g'+grade+'_'+i).get());
+    if (!d.exists || d.data().ver!==meta.ver) throw {retry:true, message:'Gói đang được cập nhật'};
+    parts.push(d.data().b.toUint8Array());
+  }
+  const all=new Uint8Array(parts.reduce((a,p)=>a+p.length,0)); let o=0; parts.forEach(p=>{ all.set(p,o); o+=p.length; });
+  return JSON.parse(await gunzipText(all, meta.z));
+}
+// Trả về danh sách câu, hoặc null nếu chưa có gói. Lỗi (hết hạn mức…) thì ném ra để dùng kho đã lưu.
+async function packLoad(grade){
+  const md=await withRetry(()=>S.db.doc('bankpack/g'+grade).get());
+  if (!md.exists) throw {noPack:true};
+  const meta=md.data();
+  const c=await idbGet('bank-'+grade);
+  let list;
+  if (c && c.ver===meta.ver && Array.isArray(c.list)) list=c.list;
+  else {
+    try { list=await packFetch(grade, meta); }
+    catch(e){ if(!e.retry) throw e; await new Promise(r=>setTimeout(r,2500)); const m2=(await S.db.doc('bankpack/g'+grade).get()).data(); Object.assign(meta,m2); list=await packFetch(grade, meta); }
+    await idbSet('bank-'+grade, {ver:meta.ver, list});
+    try{ localStorage.removeItem('v2p-bank-'+grade); }catch(_){}
+  }
+  S.packBase[grade]={ver:meta.ver, m:packMap(list)};
+  return list;
+}
+// Ghi gói từ danh sách đầy đủ
+async function packWrite(grade, list){
+  const ver=Date.now();
+  const clean=list.map(q=>{ const o={...q}; delete o._sig; return o; });
+  const {z,b}=await gzipBytes(JSON.stringify(clean));
+  const parts=Math.max(1, Math.ceil(b.length/PACK_CHUNK));
+  for (let i=0;i<parts;i++){
+    const piece=b.slice(i*PACK_CHUNK, (i+1)*PACK_CHUNK);
+    await withRetry(()=>S.db.doc('bankpack/g'+grade+'_'+i).set({ver, b:firebase.firestore.Blob.fromUint8Array(piece)}));
+  }
+  let old=0; try{ const m=await S.db.doc('bankpack/g'+grade).get(); old=m.exists?(m.data().parts||0):0; }catch(_){}
+  await withRetry(()=>S.db.doc('bankpack/g'+grade).set({ver, parts, n:clean.length, z, bytes:b.length, at:ver}));
+  for (let i=parts;i<old;i++){ try{ await S.db.doc('bankpack/g'+grade+'_'+i).delete(); }catch(_){} }
+  S.packBase[grade]={ver, m:packMap(clean)};
+  await idbSet('bank-'+grade, {ver, list:clean});
+  return {parts, n:clean.length, bytes:b.length};
+}
+// Gộp thay đổi của máy này với gói trên máy chủ (phòng khi 2 giáo viên cùng sửa) rồi ghi gói mới
+async function packGrade(grade){
+  if (!S.bank[grade]) await loadBank(grade);
+  const mine=S.bank[grade]; const base=S.packBase[grade]||{ver:0, m:new Map()};
+  let server=null;
+  const md=await withRetry(()=>S.db.doc('bankpack/g'+grade).get());
+  if (md.exists && md.data().ver!==base.ver) server=await packFetch(grade, md.data());
+  let out=mine;
+  if (server){
+    const M=new Map(mine.map(q=>[q.id,q])), Sv=new Map(server.map(q=>[q.id,q])); out=[];
+    for (const q of mine){ const sq=Sv.get(q.id);
+      if (sq) out.push((sq.updatedAt||0)>(q.updatedAt||0)?sq:q);
+      else if (!base.m.has(q.id) || (q.updatedAt||0)>(base.m.get(q.id)||0)) out.push(q); }  // giáo viên khác đã xóa câu này
+    for (const sq of server) if (!M.has(sq.id) && !base.m.has(sq.id)) out.push(sq);           // câu giáo viên khác mới thêm
+    S.bank[grade]=out;
+  }
+  return await packWrite(grade, out);
+}
+async function packFlush(){
+  if (MODE!=='github' || !S.isTeacher) return;
+  if (S.packBusy){ packSchedule(3000); return; }
+  if (!S.packDirty.size) return;
+  S.packBusy=true;
+  try{
+    for (const g of [...S.packDirty]){
+      try{ await packGrade(g); S.packDirty.delete(g); packDirtySave(); }
+      catch(e){ console.warn('pack', g, e); toast('Chưa cập nhật được gói kho lớp '+g+' cho học sinh, sẽ thử lại sau.', 5000); packSchedule(60000); }
+    }
+  } finally { S.packBusy=false; }
+}
+// Giáo viên: đóng gói lại từ toàn bộ bảng bank (tốn lượt đọc = số câu, chỉ dùng khi cần)
+async function packRebuild(grade){
+  const snap=await withRetry(()=>S.db.collection('bank').where('grade','==',+grade).get());
+  S.bank[grade]=snap.docs.map(d=>({...d.data(), id:d.id}));
+  return await packWrite(grade, S.bank[grade]);
 }
 async function saveQuestion(q){
   const id = q.id || newId();
@@ -869,6 +988,7 @@ async function saveQuestion(q){
     else if (q.id && (q.hasImg||q.hasSolImg)) { try{ await S.db.doc('bankimg/'+id).delete(); }catch(e){} }
     S.imgCache[id]={q:imgQ, s:imgS};
   }
+  if (MODE==='github' && !S.bank[data.grade]) { try{ await loadBank(data.grade); }catch(_){} }
   await withRetry(()=>S.db.doc('bank/'+id).set(data));
   const oldG = Object.keys(S.bank).filter(g=>S.bank[g].some(x=>x.id===id)).map(Number);
   await bumpBank([data.grade, ...oldG]);
@@ -2565,7 +2685,7 @@ function renderBank(){
   box.innerHTML=`
   <div class="row between mb"><div class="row"><span class="chip pri" style="font-size:14px;padding:5px 12px">${esc(SUBJECTS[S.subj].name)}</span><div class="seg" id="bGrade">${[10,11,12].map(g=>`<button data-g="${g}" class="${BSTATE.grade===g?'on':''}">Lớp ${g}</button>`).join('')}</div>
     <div class="seg" id="bKho"><button data-k="" class="${!BSTATE.kho?'on':''}">Tất cả (${bankG.length})</button><button data-k="chuan" class="${BSTATE.kho==='chuan'?'on':''}">⭐ Kho đề chuẩn (${nCh})</button><button data-k="on" class="${BSTATE.kho==='on'?'on':''}">Kho ôn tập (${bankG.length-nCh})</button></div></div>
-    <div class="row"><button class="btn" id="addQ">+ Thêm câu hỏi</button><button class="btn ghost" id="impQ">Nhập JSON</button><button class="btn ghost" id="dupScan">Tìm câu trùng</button><button class="btn ghost" id="srcClean" title="Bỏ các ghi chú nguồn đề như (Sở GD&ĐT …), (THPT Chuyên …) ở đầu/cuối câu hỏi">🧹 Bỏ ghi nguồn đề</button><button class="btn ghost" id="expQ">Xuất JSON</button><button class="btn ghost" id="addTopic">+ Chủ đề</button></div></div>
+    <div class="row"><button class="btn" id="addQ">+ Thêm câu hỏi</button><button class="btn ghost" id="impQ">Nhập JSON</button><button class="btn ghost" id="dupScan">Tìm câu trùng</button>${MODE==='github'&&S.isFull?'<button class="btn ghost" id="packRb" title="Dựng lại gói kho cho học sinh từ toàn bộ câu hỏi (chỉ cần khi gói bị lỗi; tốn lượt đọc bằng số câu của khối)">🔄 Đóng gói lại</button>':''}<button class="btn ghost" id="srcClean" title="Bỏ các ghi chú nguồn đề như (Sở GD&ĐT …), (THPT Chuyên …) ở đầu/cuối câu hỏi">🧹 Bỏ ghi nguồn đề</button><button class="btn ghost" id="expQ">Xuất JSON</button><button class="btn ghost" id="addTopic">+ Chủ đề</button></div></div>
   ${canEditSubj(S.subj)?'':`<div class="banner">Thầy/cô đang xem môn ${esc(SUBJECTS[S.subj].name)} — chỉ được thêm/sửa câu hỏi môn ${esc(subjListText(S.teachSubj))}. Đổi môn ở ô chọn môn trên thanh menu.</div>`}
   <div class="card" style="overflow:auto"><h3>Số câu theo chủ đề — ${esc(SUBJECTS[S.subj].name)} ${BSTATE.grade}${BSTATE.kho?' · '+KHO[BSTATE.kho]:''} (tổng ${bank.length})</h3>
     <table class="tbl matrix"><tr><th>Chủ đề</th><th class="num">TN</th><th class="num">Đ/S</th><th class="num">TLN</th><th class="num">Tổng</th></tr>
@@ -2610,6 +2730,7 @@ function renderBank(){
   $$('[data-del]').forEach(b=>b.onclick=async()=>{ if(!await ask('Xóa câu hỏi này khỏi ngân hàng? (Bài làm cũ của học sinh vẫn giữ nội dung câu)','Xóa')) return; try{ await withRetry(()=>S.db.doc('bank/'+b.dataset.del).delete()); if(MODE==='github'){ try{ await S.db.doc('bankimg/'+b.dataset.del).delete(); }catch(_){} } await bumpBank([BSTATE.grade]); S.bank[BSTATE.grade]=(S.bank[BSTATE.grade]||[]).filter(x=>x.id!==b.dataset.del); toast('Đã xóa'); renderBank(); }catch(e){ toast(errMsg(e)); } });
   $('#impQ').onclick=importModal;
   $('#dupScan').onclick=scanDuplicates;
+  if ($('#packRb')) $('#packRb').onclick=async()=>{ const g=BSTATE.grade; if(!await ask(`Dựng lại gói kho lớp ${g} từ toàn bộ câu hỏi? Việc này tốn khoảng ${(S.bank[g]||[]).length} lượt đọc Firebase, chỉ cần khi học sinh báo thiếu câu.`,'Đóng gói lại')) return; toast('Đang đóng gói…'); try{ const r=await packRebuild(g); S.packDirty.delete(g); packDirtySave(); toast(`Đã đóng gói ${r.n} câu (${r.parts} phần, ${(r.bytes/1e6).toFixed(1)} MB)`); renderBank(); }catch(e){ toast(errMsg(e)); } };
   $('#srcClean').onclick=async()=>{
     const hits=bankG.map(q=>({q, s:stripSrc(q.stem)})).filter(x=>x.s!==String(x.q.stem||'').trim());
     if (!hits.length){ toast(`Không có câu nào (lớp ${BSTATE.grade}, môn ${SUBJECTS[S.subj].name}) còn ghi nguồn đề`); return; }
