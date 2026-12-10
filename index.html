@@ -228,7 +228,7 @@ svg.trend text{font-size:11px;fill:var(--muted)}
 .weak{border-left:4px solid var(--bad)}
 .qeq{display:inline-block!important;vertical-align:middle;max-width:100%;height:auto;margin:0 2px}.qfig{display:block!important;max-width:100%;height:auto;margin:8px 0;border-radius:6px}
 .vactgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}.vactgrid button{padding:10px 6px;border-radius:10px;border:1px solid var(--line,#e5e7eb);background:#fff;cursor:pointer;font-weight:700;color:var(--ink,#1f2937)}.vactgrid button:hover{border-color:var(--pri);color:var(--pri)}.vactgrid button small{display:block;font-weight:500;font-size:11px;color:#6b7280;margin-top:2px}.vactgrid button.done{background:#ecfdf5;border-color:#86efac}
-.tblwrap{overflow-x:auto;margin:8px 0}.mdtbl{border-collapse:collapse;font-size:14px;background:#fff;min-width:50%}.mdtbl th,.mdtbl td{border:1px solid #d1d5db;padding:5px 10px;text-align:center;white-space:nowrap}.mdtbl th{background:#eef2ff;font-weight:700}.mdtbl td:first-child,.mdtbl th:first-child{text-align:left}
+.tblwrap{overflow-x:auto;margin:8px 0}.mdtbl{border-collapse:collapse;font-size:14px;background:#fff;min-width:50%}.mdtbl th,.mdtbl td{border:1px solid #d1d5db;padding:5px 10px;text-align:center;white-space:nowrap}.mdtbl th{background:#eef2ff;font-weight:700;white-space:normal;min-width:56px;max-width:220px}.mdtbl td.long{text-align:left;white-space:normal;min-width:200px;max-width:420px}.mdtbl td:first-child,.mdtbl th:first-child{text-align:left}
 .chartbox{margin:6px 0 10px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:8px}.chartleg{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:#374151;padding:2px 6px}.chartleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .passage{background:#fffaf0;border:1px solid #f2d9a8;border-left:4px solid var(--acc);border-radius:10px;padding:14px 16px;margin-bottom:14px;font-size:15px;line-height:1.65}
 .passage .ptitle{font-weight:700;color:#7a5200;font-size:13px;margin-bottom:6px}
@@ -403,7 +403,9 @@ function richImg(src, w){ if (!/^(vact\/[\w\/.-]+\.png|data:image\/[\w+]+;base64
 function richInline(t){
   return String(t ?? '').split(MATH_RE).map((part,i) => i % 2 ? esc(part) : esc(part).replace(/\n/g,'<br>')
     .replace(/\[img\]([^\[|]+?)(?:\|(\d+))?\[\/img\]/g,(m,src,w)=>richImg(src.trim(), w?+w:0))
-    .replace(/\[u\]([\s\S]*?)\[\/u\]/g,'<u>$1</u>').replace(/\[b\]([\s\S]*?)\[\/b\]/g,'<b>$1</b>')).join('');
+    .replace(/\[u\]([\s\S]*?)\[\/u\]/g,'<u>$1</u>').replace(/\[b\]([\s\S]*?)\[\/b\]/g,'<b>$1</b>')).join('')
+    // [b]…[/b] bọc quanh công thức (vd. [b][H$_2$O$_2$] (M)[/b]) bị tách khi cắt theo $…$ → ghép lại
+    .replace(/\[(\/?)([bu])\]/g,(m,c,k)=>`<${c}${k}>`);
 }
 // Bảng dạng markdown (| a | b |, dòng 2 là |---|---|) → bảng HTML; bảng số liệu có đủ số → vẽ thêm biểu đồ cột
 const TBL_SEP=/^\s*\|?\s*:?[-–—]{2,}:?\s*(\|\s*:?[-–—]{2,}:?\s*)*\|?\s*$/; // chấp nhận cả gạch ngang dài (– —) do chuyển từ Word
@@ -414,7 +416,7 @@ function tblChart(head, rows){
   // cột 1 là nhãn; các cột còn lại phải là số ở mọi ô (bỏ qua bảng có ô trống – thường là dạng điền số)
   const clean=x=>String(x).replace(/\[\/?[bu]\]/g,'').replace(/\[img\][\s\S]*?\[\/img\]/g,'').replace(/\$([^$]*)\$/g,(m,a)=>a.replace(/\^\{?([^}]*)\}?/g,'$1').replace(/_\{?([^}]*)\}?/g,'$1').replace(/\\[a-z]+/g,'')).trim();
   head=head.map(clean); rows=rows.map(r=>r.map(clean));
-  const isTot=x=>/^(tổng|tổng cộng|cộng|total|sum)$/i.test(String(x).trim());
+  const isTot=x=>/^(tổng|tổng cộng|cộng|total|sum|cả nước|toàn quốc|toàn thế giới)$/i.test(String(x).trim());
   rows=rows.filter(r=>!isTot(r[0])); { const keep=head.map((h,i)=>i===0||!isTot(h)); head=head.filter((_,i)=>keep[i]); rows=rows.map(r=>r.filter((_,i)=>keep[i])); }
   if (rows.length<1 || head.length<2) return '';
   // bảng ngang không có cột nhãn (vd. | F–F | H–H | … / | 159 | 436 | …) → mọi cột đều là hạng mục
@@ -483,15 +485,15 @@ function htmlTblToMd(t){
 }
 // Bảng có tiêu đề gộp ô (dòng tiêu đề còn ô trống, dòng kế tiếp là tiêu đề con) → 2 dòng tiêu đề có colspan
 function mdTable(head, rows){
-  const td=c=>richInline(c);
+  const td=c=>richInline(c); const tdc=c=>`<td${String(c).replace(/\$[^$]*\$|\[\/?[bu]\]/g,'x').length>28?' class="long"':''}>${td(c)}</td>`;
   if (rows.length>1 && head.length>2 && head.slice(1).some(c=>c==='') && head[1]!=='' && rows[0][0]==='' && rows[0].slice(1,head.length).every(c=>c!=='')){
     const sub=rows[0]; let h1=`<th rowspan="2">${td(head[0])}</th>`;
     for (let k=1;k<head.length;){ let n=1; while (k+n<head.length && head[k+n]==='') n++; h1+=`<th colspan="${n}" style="text-align:center">${td(head[k])}</th>`; k+=n; }
     const h2=sub.slice(1,head.length).map(c=>`<th>${td(c)}</th>`).join('');
     const body=rows.slice(1);
-    return `<div class="tblwrap"><table class="mdtbl"><thead><tr>${h1}</tr><tr>${h2}</tr></thead><tbody>${body.map(r=>`<tr>${head.map((_,k)=>`<td>${td(r[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart([head[0], ...sub.slice(1,head.length)], body);
+    return `<div class="tblwrap"><table class="mdtbl"><thead><tr>${h1}</tr><tr>${h2}</tr></thead><tbody>${body.map(r=>`<tr>${head.map((_,k)=>tdc(r[k]??'')).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart([head[0], ...sub.slice(1,head.length)], body);
   }
-  return `<div class="tblwrap"><table class="mdtbl"><thead><tr>${head.map(c=>`<th>${td(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${head.map((_,k)=>`<td>${td(r[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart(head, rows);
+  return `<div class="tblwrap"><table class="mdtbl"><thead><tr>${head.map(c=>`<th>${td(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${head.map((_,k)=>tdc(r[k]??'')).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart(head, rows);
 }
 function rich(t){
   t=String(t ?? '');
@@ -502,7 +504,10 @@ function rich(t){
   for (let i=0;i<lines.length;i++){
     if (lines[i].trim().startsWith('|') && i+1<lines.length && TBL_SEP.test(lines[i+1])){
       flush(); let head=mdCells(lines[i]); let rows=[]; let j=i+2;
-      while (j<lines.length && lines[j].trim().startsWith('|')){ rows.push(mdCells(lines[j])); j++; }
+      while (j<lines.length && lines[j].trim().startsWith('|')){
+        // dòng |---| giữa bảng: dòng ngay trên là tiêu đề của bảng thứ hai (bảng Word bị gộp)
+        if (TBL_SEP.test(lines[j]) && rows.length>1){ const h2=rows.pop(); out.push(mdTable(head, rows)); head=h2; rows=[]; j++; continue; }
+        if (!TBL_SEP.test(lines[j])) rows.push(mdCells(lines[j])); j++; }
       out.push(mdTable(head, rows));
       i=j-1;
     } else buf.push(lines[i]);
