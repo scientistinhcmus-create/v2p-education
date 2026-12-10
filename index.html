@@ -226,6 +226,8 @@ table.tbl tr.click:hover td{background:#fafbfe}
 .hint{font-size:12.5px;color:var(--muted);margin-top:4px}
 svg.trend text{font-size:11px;fill:var(--muted)}
 .weak{border-left:4px solid var(--bad)}
+.qeq{display:inline-block;vertical-align:middle;max-width:100%;height:auto;margin:0 2px}.qfig{display:block;max-width:100%;height:auto;margin:8px 0;border-radius:6px}
+.vactgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}.vactgrid button{padding:10px 6px;border-radius:10px;border:1px solid var(--line,#e5e7eb);background:#fff;cursor:pointer;font-weight:700;color:var(--ink,#1f2937)}.vactgrid button:hover{border-color:var(--pri);color:var(--pri)}.vactgrid button small{display:block;font-weight:500;font-size:11px;color:#6b7280;margin-top:2px}.vactgrid button.done{background:#ecfdf5;border-color:#86efac}
 .tblwrap{overflow-x:auto;margin:8px 0}.mdtbl{border-collapse:collapse;font-size:14px;background:#fff;min-width:50%}.mdtbl th,.mdtbl td{border:1px solid #d1d5db;padding:5px 10px;text-align:center;white-space:nowrap}.mdtbl th{background:#eef2ff;font-weight:700}.mdtbl td:first-child,.mdtbl th:first-child{text-align:left}
 .chartbox{margin:6px 0 10px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:8px}.chartleg{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:#374151;padding:2px 6px}.chartleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .passage{background:#fffaf0;border:1px solid #f2d9a8;border-left:4px solid var(--acc);border-radius:10px;padding:14px 16px;margin-bottom:14px;font-size:15px;line-height:1.65}
@@ -397,8 +399,10 @@ const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MATH_RE = /(\$\$[\s\S]*?\$\$|\$[^$]*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/;
+function richImg(src, w){ if (!/^(vact\/[\w\/.-]+\.png|data:image\/[\w+]+;base64,[A-Za-z0-9+\/=]+)$/.test(src)) return ''; const fig=!w || w>260; return `<img class="${fig?'qfig':'qeq'}" src="${src}" alt="" loading="lazy" ${w?`style="width:${fig?Math.min(w,640):w}px"`:''}>`; }
 function richInline(t){
   return String(t ?? '').split(MATH_RE).map((part,i) => i % 2 ? esc(part) : esc(part).replace(/\n/g,'<br>')
+    .replace(/\[img\]([^\[|]+?)(?:\|(\d+))?\[\/img\]/g,(m,src,w)=>richImg(src.trim(), w?+w:0))
     .replace(/\[u\]([\s\S]*?)\[\/u\]/g,'<u>$1</u>').replace(/\[b\]([\s\S]*?)\[\/b\]/g,'<b>$1</b>')).join('');
 }
 // Bảng dạng markdown (| a | b |, dòng 2 là |---|---|) → bảng HTML; bảng số liệu có đủ số → vẽ thêm biểu đồ cột
@@ -408,6 +412,10 @@ function numOf(c){ const m=/^[-+]?\d{1,3}(?:[ .]\d{3})*(?:,\d+)?%?$|^[-+]?\d+(?:
 const CHART_COL=['#2a78d6','#e0882b','#2f9e6e','#c94c6a','#7a5cc9','#8a8f2a'];
 function tblChart(head, rows){
   // cột 1 là nhãn; các cột còn lại phải là số ở mọi ô (bỏ qua bảng có ô trống – thường là dạng điền số)
+  const clean=x=>String(x).replace(/\[\/?[bu]\]/g,'').replace(/\[img\][\s\S]*?\[\/img\]/g,'').replace(/\$([^$]*)\$/g,(m,a)=>a.replace(/\^\{?([^}]*)\}?/g,'$1').replace(/_\{?([^}]*)\}?/g,'$1').replace(/\\[a-z]+/g,'')).trim();
+  head=head.map(clean); rows=rows.map(r=>r.map(clean));
+  const isTot=x=>/^(tổng|tổng cộng|cộng|total|sum)$/i.test(String(x).trim());
+  rows=rows.filter(r=>!isTot(r[0])); { const keep=head.map((h,i)=>i===0||!isTot(h)); head=head.filter((_,i)=>keep[i]); rows=rows.map(r=>r.filter((_,i)=>keep[i])); }
   if (rows.length<1 || head.length<2) return '';
   const ser=head.slice(1); const vals=rows.map(r=>r.slice(1).map(numOf));
   if (vals.some(v=>v.length!==ser.length || v.some(x=>x===null||x<0))) return '';
@@ -773,16 +781,23 @@ async function saveMe(mut){
 }
 
 /* ===================== Ngân hàng câu hỏi ===================== */
+// Bộ nhớ đệm ngân hàng câu hỏi trong IndexedDB (localStorage chỉ ~5 MB, kho lớp 12 đã vượt mức này)
+function idbOpen(){ return new Promise((res,rej)=>{ try{ const r=indexedDB.open('v2p-cache',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } }); }
+async function idbGet(k){ try{ const db=await idbOpen(); return await new Promise((res)=>{ const t=db.transaction('kv','readonly').objectStore('kv').get(k); t.onsuccess=()=>res(t.result); t.onerror=()=>res(undefined); }); }catch(e){ return undefined; } }
+async function idbSet(k,v){ try{ const db=await idbOpen(); await new Promise((res)=>{ const tx=db.transaction('kv','readwrite'); tx.objectStore('kv').put(v,k); tx.oncomplete=()=>res(); tx.onerror=()=>res(); tx.onabort=()=>res(); }); }catch(e){} }
 async function loadBank(grade, force){
   if (S.bank[grade] && !force) return S.bank[grade];
   if (!S.db) throw {message:'Chưa kết nối cơ sở dữ liệu'};
   if (MODE==='github'){
     // Bộ nhớ đệm trên máy học sinh: chỉ tải lại khi giáo viên đã thay đổi ngân hàng (tiết kiệm hạn mức miễn phí của Firebase)
     let ver=0; try{ const v=await withRetry(()=>S.db.doc('config/bankver').get()); ver=(v.exists && v.data()['g'+grade]) || 0; }catch(e){}
-    if (!force && ver){ try{ const c=JSON.parse(localStorage.getItem('v2p-bank-'+grade)||'null'); if (c && c.ver===ver && Array.isArray(c.list)){ S.bank[grade]=c.list; return c.list; } }catch(e){} }
+    if (!force && ver){
+      const c=await idbGet('bank-'+grade); if (c && c.ver===ver && Array.isArray(c.list)){ S.bank[grade]=c.list; return c.list; }
+      try{ const o=JSON.parse(localStorage.getItem('v2p-bank-'+grade)||'null'); if (o && o.ver===ver && Array.isArray(o.list)){ S.bank[grade]=o.list; idbSet('bank-'+grade,o); return o.list; } }catch(e){}
+    }
     const snap = await withRetry(()=>S.db.collection('bank').where('grade','==',+grade).get());
     S.bank[grade] = snap.docs.map(d=>({...d.data(), id:d.id}));
-    if (ver){ try{ localStorage.setItem('v2p-bank-'+grade, JSON.stringify({ver, list:S.bank[grade]})); }catch(e){ try{ localStorage.removeItem('v2p-bank-'+grade); }catch(_){} } }
+    if (ver){ await idbSet('bank-'+grade, {ver, list:S.bank[grade]}); try{ localStorage.removeItem('v2p-bank-'+grade); }catch(_){} }
     return S.bank[grade];
   }
   const out=[]; let last='';
@@ -909,6 +924,7 @@ async function vSetup(){
   <div class="hero"><div style="position:relative;z-index:1"><h1>Luyện tập ${esc(SUB.name)} cùng V2P</h1><p>Chọn chủ đề và dạng câu — mỗi lần bấm <span class="hl">Bắt đầu</span> là một bộ đề mới, chấm điểm và có lời giải chi tiết. Đổi môn ở ô chọn môn trên thanh menu.</p></div></div>
   ${MODE==='github'?cdHtml():''}
   ${streakCardHtml()}
+  ${S.subj==='dgnl'?vactSetsHtml():''}
   ${mcqOnly()?'':ttCardHtml(bank, st.grade)}
   ${bpSetupHtml()}${bpForSubj().length?'<h2 style="margin:18px 0 10px">Hoặc tự chọn chủ đề ôn tập</h2>':''}
   <div class="card">
@@ -964,6 +980,7 @@ async function vSetup(){
   if ($('#ttGo')) $('#ttGo').onclick=()=>{ const n=+$('#ttN').value||6; const s=ttSel(); if(!s.length){ toast('Hãy chọn ít nhất 1 chủ đề (chương) em đã học'); return; } const pl=bank.filter(q=>q.type==='short'&&isTT(q)&&s.includes(q.topic)); const items=sortByLevel(pick(pl, n, S.setup.adaptive)).map(mkItem); if(!items.length){ toast('Chưa có câu trả lời ngắn toán thực tế ở lớp này'); return; } startQuiz({ grade:st.grade, subject:S.subj, src:st.src, topics:[...new Set(items.map(x=>x.q.topic))], name:`${SUB.name} ${st.grade} – Trả lời ngắn toán thực tế`, minutes: Math.round(n*7.5) }, items); };
   const syncTopics=()=>{ st.topics=$$('#topicList input:checked').map(i=>i.value); $$('#topicList .topic').forEach(l=>l.classList.toggle('on', l.querySelector('input').checked)); persistSetup(); updAvail(); };
   $$('#topicList input').forEach(i=>i.onchange=syncTopics);
+  $$('[data-vact]').forEach(b=>b.onclick=()=>startVact(b.dataset.vact));
   $('#selAll').onclick=()=>{ $$('#topicList input:not(:disabled)').forEach(i=>i.checked=true); syncTopics(); };
   $('#selNone').onclick=()=>{ $$('#topicList input').forEach(i=>i.checked=false); syncTopics(); };
   if ($('#selWeak')) $('#selWeak').onclick=()=>{ const weak=topics.filter(t=>{const m=myT[t.key]; return m&&m.n>=3&&m.s/m.n<0.7;}).map(t=>t.key); if(!weak.length){toast('Chưa có chủ đề yếu ở lớp này (cần ≥3 câu đã làm, đúng < 70%)');return;} $$('#topicList input').forEach(i=>i.checked=weak.includes(i.value)&&!i.disabled); syncTopics(); };
@@ -1069,12 +1086,40 @@ function buildItems(pl, w, adaptive=S.setup.adaptive, spec){
   }
   return items;
 }
+/* ===== Bộ 30 đề V-ACT 2027 (V2P) – file tĩnh vact/deNN.json trên GitHub Pages, không tốn lượt đọc Firestore ===== */
+const VACT_N=30;
+function vactDone(){ try{ return JSON.parse(localStorage.getItem('v2p-vact-done')||'{}'); }catch(e){ return {}; } }
+function vactSetsHtml(){
+  const d=vactDone();
+  return `<div class="card"><div class="row between"><h2 style="margin:0">📚 Bộ 30 đề V-ACT 2027 – V2P</h2><span class="muted small">Đề trọn vẹn 120 câu · 150 phút · đúng thứ tự đề thật</span></div>
+  <p class="muted small" style="margin:6px 0 10px">Làm xong có điểm, lời giải chi tiết và điểm V-ACT ước tính (thang 1200).</p>
+  <div class="vactgrid">${Array.from({length:VACT_N},(_,i)=>{ const k=String(i+1).padStart(2,'0'), r=d[k]; return `<button data-vact="${k}" class="${r?'done':''}">Đề ${k}<small>${r?'Đã làm · '+r+'%':'Chưa làm'}</small></button>`; }).join('')}</div></div>`;
+}
+async function startVact(k){
+  toast('Đang tải đề '+k+'…');
+  let list;
+  try{ const r=await fetch('vact/de'+k+'.json',{cache:'no-cache'}); if(!r.ok) throw new Error('HTTP '+r.status); list=await r.json(); }
+  catch(e){ toast('Không tải được đề '+k+': '+(e.message||e)); return; }
+  const items=list.map(q=>({ q:{...q, id:'vact'+k+'-'+q.n}, perm:[0,1,2,3] }));
+  startQuiz({ grade:12, subject:'dgnl', topics:[...new Set(list.map(q=>q.topic))], name:'Đề V-ACT 2027 số '+k+' (V2P)', minutes:150, keepOrder:true, vact:k }, items);
+}
+function vactEst(att){
+  // Điểm ước tính: θ từng phần theo Rasch với độ khó lấy từ nhãn mức độ (NB/TH/VD/VDC), quy đổi như chấm IRT
+  if (!att.items || att.items.length<60 || !att.items.every(it=>/^dgnl\d{2}-/.test(it.tp||''))) return '';
+  const P={tv:[],ta:[],toan:[],tdkh:[]}; att.items.forEach(it=>{ const p=dgnlPart(it.tp); if(P[p]) P[p].push([it.f>=1?1:0, IRT_MU[it.lv]??0]); });
+  const sc={}; let tot=0;
+  for (const k in P){ const L=P[k]; if(!L.length){ sc[k]=null; continue; } let th=0; for(let i=0;i<60;i++){ let g=-th/(IRT_ST*IRT_ST), h=-1/(IRT_ST*IRT_ST); L.forEach(([x,b])=>{ const p=sig(th-b); g+=x-p; h-=p*(1-p); }); const d=Math.max(-1,Math.min(1,g/h)); th-=d; if(Math.abs(d)<1e-6) break; } sc[k]=Math.round(irtScale(th)); tot+=sc[k]; }
+  const nm={tv:'Tiếng Việt',ta:'Tiếng Anh',toan:'Toán học',tdkh:'Tư duy khoa học'};
+  return `<div class="mt" style="background:#eef2ff;border-radius:10px;padding:10px 12px"><div class="row between"><b>Điểm V-ACT ước tính</b><b style="font-size:20px;color:var(--pri)">${tot} / 1200</b></div>
+  <div class="small muted" style="margin-top:4px">${Object.keys(nm).filter(k=>sc[k]!=null).map(k=>`${nm[k]}: <b>${sc[k]}</b>/300`).join(' · ')}</div>
+  <div class="small muted" style="margin-top:4px">Ước tính theo mức độ khó từng câu (mô hình IRT), chỉ để tham khảo – không phải điểm chính thức.</div></div>`;
+}
 function mkItem(q){ return { q, perm: q.type==='mcq' ? shuffle([0,1,2,3]) : null }; }
 
 /* ===================== Làm bài ===================== */
 function startQuiz(cfg, items){
   stopTimer();
-  if (!cfg.exam && isDgnlItems(items)) items=dgnlOrder(items);
+  if (!cfg.exam && !cfg.keepOrder && isDgnlItems(items)) items=dgnlOrder(items);
   S.quiz = { cfg, items, ans:{}, start:Date.now(), endAt: cfg.minutes ? Date.now()+cfg.minutes*60000 : null, done:false };
   items.forEach((it,i)=>{ if (it.q.type==='tf') S.quiz.ans[i]=[null,null,null,null]; });
   vQuiz();
@@ -1154,7 +1199,11 @@ function gradeItem(q,a){
   if (q.type==='tf'){ let k=0; for(let j=0;j<4;j++){ if(a&&a[j]!==null&&a[j]!==undefined&&a[j]===q.answer[j]) k++; } return {f:k/4, p:TF_POINTS[k], mx:1, k}; }
   const sp=shortPts(q); const ok=checkShort(a,q.answer); return {f:ok?1:0, p:ok?sp:0, mx:sp};
 }
-function snapQ(q){ const o={id:q.id,type:q.type,topic:q.topic,level:q.level,stem:q.stem,solution:q.solution,answer:q.answer}; if(q.options)o.options=q.options; if(q.statements)o.statements=q.statements; if(q.img||q.hasImg)o.hasImg=true; if(q.solImg||q.hasSolImg)o.hasSolImg=true; o.subject=qSubject(q); if(q.passage){ o.passage=q.passage; o.gid=q.gid; } return o; }
+function snapQ(q){ const o={id:q.id,type:q.type,topic:q.topic,level:q.level,stem:q.stem,solution:q.solution,answer:q.answer}; if(q.passage){ o.passage=q.passage; o.gid=q.gid||''; } if(q.options)o.options=q.options; if(q.statements)o.statements=q.statements; if(q.img||q.hasImg)o.hasImg=true; if(q.solImg||q.hasSolImg)o.hasSolImg=true; o.subject=qSubject(q); if(q.passage){ o.passage=q.passage; o.gid=q.gid; }
+  // ảnh nhúng (data:) không lưu vào bài làm để tránh vượt 1 MB; khi xem lại bộ đề V-ACT sẽ tải lại từ file đề
+  const DI=/\[img\]data:[^\[]*\[\/img\]/g; ['stem','solution','passage'].forEach(k=>{ if (typeof o[k]==='string' && o[k].includes('[img]data:')){ o[k]=o[k].replace(DI,'🖼'); o.vimg=1; } });
+  if (o.options && o.options.some(x=>String(x).includes('[img]data:'))){ o.options=o.options.map(x=>String(x).replace(DI,'🖼')); o.vimg=1; }
+  return o; }
 async function submitQuiz(){
   const Q=S.quiz; if (!Q || Q.done) return; Q.done=true; stopTimer();
   if (Q.cfg.exam){
@@ -1167,6 +1216,7 @@ async function submitQuiz(){
     return { q:it.q.id, t:it.q.type, tp:it.q.topic, lv:it.q.level, a, f:r4(g.f), p:g.p, mx:g.mx, perm:it.perm, s:snapQ(it.q) }; });
   Object.keys(parts).forEach(k=>parts[k]=[r2(parts[k][0]),r2(parts[k][1])]);
   const att = { at:Q.examSubmittedAt||Date.now(), grade:Q.cfg.grade, subject:Q.cfg.subject||S.subj, kho:Q.cfg.src||'all', topics:Q.cfg.topics, name:Q.cfg.name, minutes:Q.cfg.minutes||0, dur:Math.round((Date.now()-Q.start)/1000), pts:r2(pts), max:r2(mx), score10: mx? r2(pts/mx*10) : 0, parts, items };
+  if (Q.cfg.vact){ att.vact=Q.cfg.vact; try{ const d=vactDone(); d[Q.cfg.vact]=Math.round(pts/(mx||1)*100); localStorage.setItem('v2p-vact-done',JSON.stringify(d)); }catch(e){} }
   if (Q.cfg.exam){ att.examId=Q.cfg.exam; const em=Q.cfg.examMeta; if (em.showAns==='due') att.hideUntil=em.dueAt; att.examLate = att.at>em.dueAt; if (em.irt) att.irt=1; }
   vResult(att, false);
   if (!S.uid){ toast('Không lưu được điểm: bạn chưa đăng nhập.'); return; }
@@ -2137,6 +2187,13 @@ function irtTeacherView(e, rows, qs, keys){
 /* ===================== Kết quả & xem lại ===================== */
 function vResult(att, isReview, backFn){
   const app=$('#app');
+  if (att.vact && !att._vfull && (att.items||[]).some(it=>it.s&&it.s.vimg)){
+    att._vfull=1;
+    fetch('vact/de'+att.vact+'.json',{cache:'no-cache'}).then(r=>r.json()).then(list=>{ const M={}; list.forEach(q=>M['vact'+att.vact+'-'+q.n]=q);
+      att.items.forEach(it=>{ const q=M[it.q]; if (q && it.s){ ['stem','solution','passage','options'].forEach(k=>{ if(q[k]!==undefined) it.s[k]=q[k]; }); } });
+      vResult(att, isReview, backFn); }).catch(()=>vResult(att, isReview, backFn));
+    return;
+  }
   if (att.irt && !S.isTeacher && !att._irtOk){ irtStudentView(att, isReview, backFn); return; }
   if (att.hideUntil && Date.now()<att.hideUntil && !S.isTeacher){
     S.quiz = S.quiz && S.quiz.done ? null : S.quiz;
@@ -2163,12 +2220,13 @@ function vResult(att, isReview, backFn){
       <table class="tbl mt"><tr><th>Phần</th><th class="num">Điểm</th></tr>
         ${['mcq','tf','short'].filter(k=>att.parts[k][1]).map(k=>`<tr><td>${TYPES[k]}</td><td class="num">${fmt10(att.parts[k][0])} / ${fmt10(att.parts[k][1])}</td></tr>`).join('')}
       </table>
+      ${vactEst(att)}
       <div class="row mt" id="saveState">${isReview?'':'<span class="muted small"><span class="spin"></span> Đang lưu kết quả…</span>'}</div>
     </div>
     <div class="card"><h2>Kết quả theo chủ đề</h2><div class="bars">
       ${Object.entries(byTopic).sort((a,b)=>a[1].s/a[1].n-b[1].s/b[1].n).map(([k,o])=>barRow(topicLabel(k), o.s/o.n, `${o.n} câu`)).join('')}
     </div>
-    <div class="row mt">${wrong?'<button class="btn" id="redoWrong">Làm lại các câu sai</button>':''}${isReview?'':'<button class="btn ghost" id="again">Tạo đề mới cùng cấu hình</button>'}</div></div>
+    <div class="row mt">${wrong?'<button class="btn" id="redoWrong">Làm lại các câu sai</button>':''}${isReview?'':`<button class="btn ghost" id="again">${att.vact?'Làm lại đề này':'Tạo đề mới cùng cấu hình'}</button>`}</div></div>
   </div>
   <div class="row between mt2 mb"><h2 style="margin:0">Xem lại bài làm</h2>
     <div class="tabs" id="rvTabs" style="margin:0"><button data-f="all" class="on">Tất cả (${att.items.length})</button><button data-f="wrong">Chưa đúng (${wrong})</button><button data-f="right">Đúng (${att.items.length-wrong})</button></div>
@@ -2180,7 +2238,7 @@ function vResult(att, isReview, backFn){
   let allOpen=false;
   $('#toggleSol').onclick=()=>{ allOpen=!allOpen; $$('.sol').forEach(s=>s.classList.toggle('hidden',!allOpen)); $$('[data-sol]').forEach(b=>b.textContent=allOpen?'Ẩn lời giải':'Xem lời giải chi tiết'); $('#toggleSol').textContent=allOpen?'Thu gọn lời giải':'Mở tất cả lời giải'; };
   $$('#rvTabs button').forEach(b=>b.onclick=()=>{ $$('#rvTabs button').forEach(x=>x.classList.toggle('on',x===b)); const f=b.dataset.f; $$('#rvList .q').forEach(el=>{ const ok=el.dataset.ok==='1'; el.style.display = f==='all'||(f==='right'&&ok)||(f==='wrong'&&!ok)?'':'none'; }); });
-  if ($('#again')) $('#again').onclick=()=>go('luyen-tap',true).then(()=>{});
+  if ($('#again')) $('#again').onclick=()=> att.vact ? startVact(att.vact) : go('luyen-tap',true).then(()=>{});
   if ($('#redoWrong')) $('#redoWrong').onclick=async()=>{
     const grade=att.grade; let bank=[]; try{ bank=await loadBank(grade); }catch(e){}
     const items = att.items.filter(it=>it.f<1).map(it=>{ const live=bank.find(q=>q.id===it.q); return mkItem(live || {...it.s, grade}); });
