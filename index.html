@@ -417,7 +417,12 @@ function tblChart(head, rows){
   const isTot=x=>/^(tổng|tổng cộng|cộng|total|sum)$/i.test(String(x).trim());
   rows=rows.filter(r=>!isTot(r[0])); { const keep=head.map((h,i)=>i===0||!isTot(h)); head=head.filter((_,i)=>keep[i]); rows=rows.map(r=>r.filter((_,i)=>keep[i])); }
   if (rows.length<1 || head.length<2) return '';
+  // bảng ngang không có cột nhãn (vd. | F–F | H–H | … / | 159 | 436 | …) → mọi cột đều là hạng mục
+  if (numOf(head[0])===null && rows.every(r=>numOf(r[0])!==null)){ head=['',...head]; rows=rows.map(r=>['',...r]); }
   const ser=head.slice(1); const vals=rows.map(r=>r.slice(1).map(numOf));
+  // các cột khác đơn vị (vd. tấn và người, triệu USD và %) → không vẽ chung một trục
+  const unitOf=h=>{ const m=String(h).match(/\(([^()]*)\)\s*$/); return m?m[1].trim().toLowerCase():(/%/.test(h)?'%':''); };
+  if (new Set(ser.map(unitOf)).size>1) return '';
   if (vals.some(v=>v.length!==ser.length || v.some(x=>x===null||x<0))) return '';
   // ma trận kề (tên cột = tên dòng, đối xứng) → vẽ sơ đồ đường đi
   if (rows.length===ser.length && rows.every((r,i)=>r[0]===ser[i]) && vals.every((r,i)=>r.every((v,j)=>v===vals[j][i]))) return graphSvg(ser, vals);
@@ -470,6 +475,18 @@ function htmlTblToMd(t){
       return '\n'+[ln(rows[0]), '|'+' --- |'.repeat(n), ...rows.slice(1).map(ln)].join('\n')+'\n';
     }catch(e){ return h.replace(/<[^>]+>/g,' '); } });
 }
+// Bảng có tiêu đề gộp ô (dòng tiêu đề còn ô trống, dòng kế tiếp là tiêu đề con) → 2 dòng tiêu đề có colspan
+function mdTable(head, rows){
+  const td=c=>richInline(c);
+  if (rows.length>1 && head.length>2 && head.slice(1).some(c=>c==='') && head[1]!=='' && rows[0][0]==='' && rows[0].slice(1,head.length).every(c=>c!=='')){
+    const sub=rows[0]; let h1=`<th rowspan="2">${td(head[0])}</th>`;
+    for (let k=1;k<head.length;){ let n=1; while (k+n<head.length && head[k+n]==='') n++; h1+=`<th colspan="${n}" style="text-align:center">${td(head[k])}</th>`; k+=n; }
+    const h2=sub.slice(1,head.length).map(c=>`<th>${td(c)}</th>`).join('');
+    const body=rows.slice(1);
+    return `<div class="tblwrap"><table class="mdtbl"><thead><tr>${h1}</tr><tr>${h2}</tr></thead><tbody>${body.map(r=>`<tr>${head.map((_,k)=>`<td>${td(r[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart([head[0], ...sub.slice(1,head.length)], body);
+  }
+  return `<div class="tblwrap"><table class="mdtbl"><thead><tr>${head.map(c=>`<th>${td(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${head.map((_,k)=>`<td>${td(r[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart(head, rows);
+}
 function rich(t){
   t=String(t ?? '');
   if (/<table/i.test(t)) t=htmlTblToMd(t);
@@ -478,9 +495,9 @@ function rich(t){
   const flush=()=>{ if (buf.length){ out.push(richInline(buf.join('\n'))); buf=[]; } };
   for (let i=0;i<lines.length;i++){
     if (lines[i].trim().startsWith('|') && i+1<lines.length && TBL_SEP.test(lines[i+1])){
-      flush(); const head=mdCells(lines[i]); const rows=[]; let j=i+2;
+      flush(); let head=mdCells(lines[i]); let rows=[]; let j=i+2;
       while (j<lines.length && lines[j].trim().startsWith('|')){ rows.push(mdCells(lines[j])); j++; }
-      out.push(`<div class="tblwrap"><table class="mdtbl"><thead><tr>${head.map(c=>`<th>${richInline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${head.map((_,k)=>`<td>${richInline(r[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart(head, rows));
+      out.push(mdTable(head, rows));
       i=j-1;
     } else buf.push(lines[i]);
   }
