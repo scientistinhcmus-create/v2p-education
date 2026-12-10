@@ -226,6 +226,8 @@ table.tbl tr.click:hover td{background:#fafbfe}
 .hint{font-size:12.5px;color:var(--muted);margin-top:4px}
 svg.trend text{font-size:11px;fill:var(--muted)}
 .weak{border-left:4px solid var(--bad)}
+.tblwrap{overflow-x:auto;margin:8px 0}.mdtbl{border-collapse:collapse;font-size:14px;background:#fff;min-width:50%}.mdtbl th,.mdtbl td{border:1px solid #d1d5db;padding:5px 10px;text-align:center;white-space:nowrap}.mdtbl th{background:#eef2ff;font-weight:700}.mdtbl td:first-child,.mdtbl th:first-child{text-align:left}
+.chartbox{margin:6px 0 10px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:8px}.chartleg{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:#374151;padding:2px 6px}.chartleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .passage{background:#fffaf0;border:1px solid #f2d9a8;border-left:4px solid var(--acc);border-radius:10px;padding:14px 16px;margin-bottom:14px;font-size:15px;line-height:1.65}
 .passage .ptitle{font-weight:700;color:#7a5200;font-size:13px;margin-bottom:6px}
 .ai-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff;margin-bottom:12px}
@@ -395,9 +397,75 @@ const $ = (s,r=document)=>r.querySelector(s);
 const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MATH_RE = /(\$\$[\s\S]*?\$\$|\$[^$]*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/;
-function rich(t){
+function richInline(t){
   return String(t ?? '').split(MATH_RE).map((part,i) => i % 2 ? esc(part) : esc(part).replace(/\n/g,'<br>')
     .replace(/\[u\]([\s\S]*?)\[\/u\]/g,'<u>$1</u>').replace(/\[b\]([\s\S]*?)\[\/b\]/g,'<b>$1</b>')).join('');
+}
+// Bảng dạng markdown (| a | b |, dòng 2 là |---|---|) → bảng HTML; bảng số liệu có đủ số → vẽ thêm biểu đồ cột
+const TBL_SEP=/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+function mdCells(l){ l=l.trim(); if (l.startsWith('|')) l=l.slice(1); if (l.endsWith('|')) l=l.slice(0,-1); return l.split('|').map(c=>c.trim()); }
+function numOf(c){ const m=/^[-+]?\d{1,3}(?:[ .]\d{3})*(?:,\d+)?%?$|^[-+]?\d+(?:[.,]\d+)?%?$/.exec(String(c).replace(/\s+/g,'')); if(!m) return null; let x=String(c).replace(/\s+/g,'').replace('%',''); if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(x)) x=x.replace(/\./g,''); x=x.replace(',', '.'); const v=parseFloat(x); return isFinite(v)?v:null; }
+const CHART_COL=['#2a78d6','#e0882b','#2f9e6e','#c94c6a','#7a5cc9','#8a8f2a'];
+function tblChart(head, rows){
+  // cột 1 là nhãn; các cột còn lại phải là số ở mọi ô (bỏ qua bảng có ô trống – thường là dạng điền số)
+  if (rows.length<1 || head.length<2) return '';
+  const ser=head.slice(1); const vals=rows.map(r=>r.slice(1).map(numOf));
+  if (vals.some(v=>v.length!==ser.length || v.some(x=>x===null||x<0))) return '';
+  // ma trận kề (tên cột = tên dòng, đối xứng) → vẽ sơ đồ đường đi
+  if (rows.length===ser.length && rows.every((r,i)=>r[0]===ser[i]) && vals.every((r,i)=>r.every((v,j)=>v===vals[j][i]))) return graphSvg(ser, vals);
+  if (rows.length<2 && ser.length<3) return '';
+  // bảng ngang (dòng đầu là nhóm/khoảng, 1 dòng số liệu) → đổi chiều
+  let cats=rows.map(r=>r[0]), S=ser, V=vals;
+  if (rows.length<=2 && ser.length>=3){ cats=ser; S=rows.map(r=>r[0]); V=ser.map((_,j)=>rows.map((r,i)=>vals[i][j])); }
+  const nS=S.length, nC=cats.length; if (nC>12||nS>6) return '';
+  const mx=Math.max(...V.flat()); if (!(mx>0)) return '';
+  const W=Math.max(320, Math.min(640, nC*nS*26+nC*18+70)), H=220, L=46, B=40, T=14, R=10;
+  const pw=W-L-R, ph=H-T-B, gw=pw/nC, bw=Math.min(26,(gw-10)/nS);
+  const step=Math.pow(10,Math.floor(Math.log10(mx))); const nice=[1,2,2.5,5,10].map(k=>k*step).find(k=>mx/k<=5)||step*10; const top=Math.ceil(mx/nice)*nice;
+  let g='';
+  for (let y=0;y<=top+1e-9;y+=nice){ const yy=T+ph-ph*y/top; g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="#e5e7eb"/><text x="${L-6}" y="${yy+4}" text-anchor="end" font-size="11" fill="#6b7280">${(+y.toFixed(6)).toLocaleString('vi-VN')}</text>`; }
+  V.forEach((row,ci)=>{ const x0=L+gw*ci+(gw-bw*nS)/2;
+    row.forEach((v,si)=>{ const h=ph*v/top, x=x0+si*bw, y=T+ph-h; g+=`<rect x="${x+1}" y="${y}" width="${Math.max(2,bw-2)}" height="${h}" rx="3" fill="${CHART_COL[si%6]}"><title>${esc(cats[ci])} · ${esc(S[si])}: ${v.toLocaleString('vi-VN')}</title></rect>`;
+      if (nS*nC<=16) g+=`<text x="${x+bw/2}" y="${y-3}" text-anchor="middle" font-size="10" fill="#374151">${v.toLocaleString('vi-VN')}</text>`; });
+    g+=`<text x="${L+gw*ci+gw/2}" y="${H-B+15}" text-anchor="middle" font-size="11" fill="#374151">${esc(String(cats[ci]).slice(0,14))}</text>`; });
+  g+=`<line x1="${L}" x2="${W-R}" y1="${T+ph}" y2="${T+ph}" stroke="#9ca3af"/>`;
+  const leg=nS>1?`<div class="chartleg">${S.map((n,i)=>`<span><i style="background:${CHART_COL[i%6]}"></i>${esc(n)}</span>`).join('')}</div>`:'';
+  return `<div class="chartbox"><svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" role="img" aria-label="Biểu đồ minh họa bảng số liệu">${g}</svg>${leg}</div>`;
+}
+function graphSvg(names, M){
+  const n=names.length, W=420, H=320, cx=W/2, cy=H/2, rad=Math.min(W,H)/2-34;
+  const P=names.map((_,i)=>{ const a=-Math.PI/2+2*Math.PI*i/n; return [cx+rad*Math.cos(a)*1.15, cy+rad*Math.sin(a)]; });
+  let e='', lb=''; const used=[]; const E=[];
+  for (let i=0;i<n;i++) for (let j=i+1;j<n;j++) if (M[i][j]) E.push([i,j]);
+  const X=[]; // giao điểm các đoạn (tránh đặt số ở đó cho khỏi nhầm cạnh)
+  E.forEach(([a,b],k)=>E.slice(k+1).forEach(([c,d])=>{ if (a===c||a===d||b===c||b===d) return; const [p1,p2]=[P[a],P[b]],[p3,p4]=[P[c],P[d]];
+    const den=(p1[0]-p2[0])*(p3[1]-p4[1])-(p1[1]-p2[1])*(p3[0]-p4[0]); if (Math.abs(den)<1e-9) return;
+    const t=((p1[0]-p3[0])*(p3[1]-p4[1])-(p1[1]-p3[1])*(p3[0]-p4[0]))/den, u=-((p1[0]-p2[0])*(p1[1]-p3[1])-(p1[1]-p2[1])*(p1[0]-p3[0]))/den;
+    if (t>0&&t<1&&u>0&&u<1) X.push([p1[0]+t*(p2[0]-p1[0]), p1[1]+t*(p2[1]-p1[1])]); }));
+  E.forEach(([i,j])=>{ const w=M[i][j];
+    const [x1,y1]=P[i],[x2,y2]=P[j]; e+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#64748b" stroke-width="2"/>`;
+    let best=null, bs=-1;
+    for (const tt of [0.5,0.4,0.6,0.32,0.68,0.25,0.75,0.45,0.55]){ const mx=x1+(x2-x1)*tt, my=y1+(y2-y1)*tt;
+      const d=Math.min(...used.map(([u,v])=>Math.hypot((u-mx)/1.4,v-my)), ...X.map(([u,v])=>Math.hypot(u-mx,v-my)), 99);
+      if (d>bs){ bs=d; best=[mx,my]; } if (d>=24) break; }
+    const [mx,my]=best; used.push(best); const t=w.toLocaleString('vi-VN'); lb+=`<rect x="${mx-4-t.length*4}" y="${my-9}" width="${8+t.length*8}" height="17" rx="4" fill="#fff" stroke="#cbd5e1"/><text x="${mx}" y="${my+4}" text-anchor="middle" font-size="12" font-weight="600" fill="#b45309">${t}</text>`; });
+  const nd=P.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="15" fill="#2a78d6"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${esc(names[i])}</text>`).join('');
+  return `<div class="chartbox"><svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" role="img" aria-label="Sơ đồ các tuyến đường">${e}${lb}${nd}</svg><div class="chartleg">Sơ đồ minh họa: số trên mỗi đoạn là độ dài tuyến nối trực tiếp (ô 0 = không có tuyến)</div></div>`;
+}
+function rich(t){
+  t=String(t ?? '');
+  if (t.indexOf('|')<0 || !/\n\s*\|?\s*:?-{3,}/.test(t)) return richInline(t);
+  const lines=t.split('\n'); const out=[]; let buf=[];
+  const flush=()=>{ if (buf.length){ out.push(richInline(buf.join('\n'))); buf=[]; } };
+  for (let i=0;i<lines.length;i++){
+    if (lines[i].trim().startsWith('|') && i+1<lines.length && TBL_SEP.test(lines[i+1])){
+      flush(); const head=mdCells(lines[i]); const rows=[]; let j=i+2;
+      while (j<lines.length && lines[j].trim().startsWith('|')){ rows.push(mdCells(lines[j])); j++; }
+      out.push(`<div class="tblwrap"><table class="mdtbl"><thead><tr>${head.map(c=>`<th>${richInline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${head.map((_,k)=>`<td>${richInline(r[k]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`+tblChart(head, rows));
+      i=j-1;
+    } else buf.push(lines[i]);
+  }
+  flush(); return out.join('');
 }
 // Phương án được xáo khi làm bài: đổi các chữ cái A–D trong lời giải ("Đáp án B", "Chọn C", dòng "A. …") cho khớp thứ tự học sinh thấy
 function solLetters(sol, perm){
