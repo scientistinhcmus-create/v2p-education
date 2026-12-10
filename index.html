@@ -1087,18 +1087,18 @@ function buildItems(pl, w, adaptive=S.setup.adaptive, spec){
   return items;
 }
 /* ===== Bộ 30 đề V-ACT 2027 (V2P) – file tĩnh vact/deNN.json trên GitHub Pages, không tốn lượt đọc Firestore ===== */
-const VACT_N=30;
-function vactDone(){ try{ return JSON.parse(localStorage.getItem('v2p-vact-done')||'{}'); }catch(e){ return {}; } }
+const VACT_N=16;
+function vactDone(){ try{ return JSON.parse(localStorage.getItem('v2p-vact2-done')||'{}'); }catch(e){ return {}; } }
 function vactSetsHtml(){
   const d=vactDone();
-  return `<div class="card"><div class="row between"><h2 style="margin:0">📚 Bộ 30 đề V-ACT 2027 – V2P</h2><span class="muted small">Đề trọn vẹn 120 câu · 150 phút · đúng thứ tự đề thật</span></div>
+  return `<div class="card"><div class="row between"><h2 style="margin:0">📚 Bộ 16 đề V-ACT 2027 – V2P</h2><span class="muted small">Đề trọn vẹn 120 câu · 150 phút · đúng thứ tự đề thật</span></div>
   <p class="muted small" style="margin:6px 0 10px">Làm xong có điểm, lời giải chi tiết và điểm V-ACT ước tính (thang 1200).</p>
   <div class="vactgrid">${Array.from({length:VACT_N},(_,i)=>{ const k=String(i+1).padStart(2,'0'), r=d[k]; return `<button data-vact="${k}" class="${r?'done':''}">Đề ${k}<small>${r?'Đã làm · '+r+'%':'Chưa làm'}</small></button>`; }).join('')}</div></div>`;
 }
 async function startVact(k){
   toast('Đang tải đề '+k+'…');
   let list;
-  try{ const r=await fetch('vact/de'+k+'.json',{cache:'no-cache'}); if(!r.ok) throw new Error('HTTP '+r.status); list=await r.json(); }
+  try{ const r=await fetch('vact/de'+k+'.json?v=3',{cache:'no-cache'}); if(!r.ok) throw new Error('HTTP '+r.status); list=await r.json(); }
   catch(e){ toast('Không tải được đề '+k+': '+(e.message||e)); return; }
   const items=list.map(q=>({ q:{...q, id:'vact'+k+'-'+q.n}, perm:[0,1,2,3] }));
   startQuiz({ grade:12, subject:'dgnl', topics:[...new Set(list.map(q=>q.topic))], name:'Đề V-ACT 2027 số '+k+' (V2P)', minutes:150, keepOrder:true, vact:k }, items);
@@ -1216,7 +1216,7 @@ async function submitQuiz(){
     return { q:it.q.id, t:it.q.type, tp:it.q.topic, lv:it.q.level, a, f:r4(g.f), p:g.p, mx:g.mx, perm:it.perm, s:snapQ(it.q) }; });
   Object.keys(parts).forEach(k=>parts[k]=[r2(parts[k][0]),r2(parts[k][1])]);
   const att = { at:Q.examSubmittedAt||Date.now(), grade:Q.cfg.grade, subject:Q.cfg.subject||S.subj, kho:Q.cfg.src||'all', topics:Q.cfg.topics, name:Q.cfg.name, minutes:Q.cfg.minutes||0, dur:Math.round((Date.now()-Q.start)/1000), pts:r2(pts), max:r2(mx), score10: mx? r2(pts/mx*10) : 0, parts, items };
-  if (Q.cfg.vact){ att.vact=Q.cfg.vact; try{ const d=vactDone(); d[Q.cfg.vact]=Math.round(pts/(mx||1)*100); localStorage.setItem('v2p-vact-done',JSON.stringify(d)); }catch(e){} }
+  if (Q.cfg.vact){ att.vact=Q.cfg.vact; try{ const d=vactDone(); d[Q.cfg.vact]=Math.round(pts/(mx||1)*100); localStorage.setItem('v2p-vact2-done',JSON.stringify(d)); }catch(e){} }
   if (Q.cfg.exam){ att.examId=Q.cfg.exam; const em=Q.cfg.examMeta; if (em.showAns==='due') att.hideUntil=em.dueAt; att.examLate = att.at>em.dueAt; if (em.irt) att.irt=1; }
   vResult(att, false);
   if (!S.uid){ toast('Không lưu được điểm: bạn chưa đăng nhập.'); return; }
@@ -2189,7 +2189,7 @@ function vResult(att, isReview, backFn){
   const app=$('#app');
   if (att.vact && !att._vfull && (att.items||[]).some(it=>it.s&&it.s.vimg)){
     att._vfull=1;
-    fetch('vact/de'+att.vact+'.json',{cache:'no-cache'}).then(r=>r.json()).then(list=>{ const M={}; list.forEach(q=>M['vact'+att.vact+'-'+q.n]=q);
+    fetch('vact/de'+att.vact+'.json?v=3',{cache:'no-cache'}).then(r=>r.json()).then(list=>{ const M={}; list.forEach(q=>M['vact'+att.vact+'-'+q.n]=q);
       att.items.forEach(it=>{ const q=M[it.q]; if (q && it.s){ ['stem','solution','passage','options'].forEach(k=>{ if(q[k]!==undefined) it.s[k]=q[k]; }); } });
       vResult(att, isReview, backFn); }).catch(()=>vResult(att, isReview, backFn));
     return;
