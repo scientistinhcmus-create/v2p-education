@@ -339,6 +339,18 @@ const DGNL_TOPICS = [['tv-tuvung','Tiếng Việt – Từ ngữ, ngữ pháp, c
   ['logic','Tư duy logic'],['solieu','Phân tích số liệu'],['kh-tunhien','Suy luận khoa học – Tự nhiên (Lý, Hóa, Sinh)'],['kh-xahoi','Suy luận khoa học – Xã hội (Địa, Sử, kinh tế)']];
 const DGNL_PARTS = { tv:'Tiếng Việt', ta:'Tiếng Anh', toan:'Toán học', tdkh:'Tư duy khoa học' };
 function dgnlPart(topic){ const m=/^dgnl\d{2}-([a-z]+)/.exec(topic||''); const k=m?m[1]:''; return k==='tv'||k==='ta'||k==='toan' ? k : 'tdkh'; }
+const DGNL_TOAN_LV=['VD','VDC']; // đề thật phần Toán chủ yếu vận dụng trở lên
+function dgnlSec(topic){ const k=(topic||'').replace(/^dgnl\d{2}-/,''); const p=dgnlPart(topic);
+  if (p==='tv') return ['1','PHẦN 1. SỬ DỤNG NGÔN NGỮ','1.1. Tiếng Việt'];
+  if (p==='ta') return ['1','PHẦN 1. SỬ DỤNG NGÔN NGỮ','1.2. Tiếng Anh'];
+  if (p==='toan') return ['2','PHẦN 2. TOÁN HỌC',''];
+  return ['3','PHẦN 3. TƯ DUY KHOA HỌC', /^kh-/.test(k)?'3.2. Suy luận khoa học':'3.1. Tư duy logic, phân tích số liệu']; }
+function isDgnlItems(items){ return items.length && items.every(it=>/^dgnl\d{2}-/.test(it.q.topic||'')); }
+function dgnlOrder(items){ // xếp đúng thứ tự đề thật: TV → TA → Toán → Logic/số liệu → Khoa học; trong mỗi chủ đề dễ → khó, cụm đoạn văn đi liền
+  const ti=t=>{ const k=(t||'').replace(/^dgnl\d{2}-/,''); const i=DGNL_TOPICS.findIndex(x=>x[0]===k); return i<0?99:i; };
+  const gl={}, gf={}; items.forEach((it,i)=>{ const q=it.q; if(q.gid){ gl[q.gid]=Math.min(gl[q.gid]??9, LV_ORD[q.level]??1); if(gf[q.gid]===undefined) gf[q.gid]=i; } });
+  return items.map((it,i)=>{ const q=it.q; return {it, a:ti(q.topic), b:q.gid?gl[q.gid]:(LV_ORD[q.level]??1), c:q.gid?gf[q.gid]:i, d:q.gid?(q.gi||0):0}; })
+    .sort((x,y)=>x.a-y.a||x.b-y.b||x.c-y.c||x.d-y.d).map(x=>x.it); }
 function mcqOnly(sj){ sj=sj||S.subj; return sj==='anh' || sj==='dgnl'; }
 const ANH_TOPICS = [['nguam','Ngữ âm (phát âm, trọng âm)'],['tuvung','Từ vựng (theo Unit, collocation, idiom)'],['nguphap','Ngữ pháp (thì, bị động, mệnh đề quan hệ, câu điều kiện, câu tường thuật…)'],['giaotiep','Chức năng giao tiếp'],['docdien','Đọc điền từ (thông báo, quảng cáo, đoạn văn)'],['sapxep','Sắp xếp câu thành đoạn văn / hội thoại / lá thư'],['diencau','Điền cụm từ / câu vào đoạn văn'],['dochieu','Đọc hiểu'],['vietlai','Viết lại câu, tìm lỗi sai']];
 const SUBJ_TOPICS = {
@@ -913,7 +925,7 @@ async function vSetup(){
   function baseWant(){ return st.preset==='tuychon' ? {...st.counts, min:st.minutes} : {mcq:p.mcq,tf:p.tf,short:p.short,min:p.min}; }
   function want(){ const w=baseWant(); if (st.lvMode==='so'){ for (const t of ['mcq','tf','short']) w[t]= typesOn().includes(t) ? LVK.reduce((s,k)=>s+(+((st.lvCnt[t]||{})[k])||0),0) : 0; } return w; }
   function lvSpec(){ return st.lvMode==='so' ? {mode:'so', cnt:st.lvCnt} : {mode:'chon', lv:st.lv}; }
-  function pool(){ return bank.filter(q=>st.topics.includes(q.topic) && (!st.tt || mcqOnly() || (st.tt==='short'&&q.type!=='short') || isTT(q))); }
+  function pool(){ return bank.filter(q=>st.topics.includes(q.topic) && !(S.subj==='dgnl' && /^dgnl\d{2}-toan/.test(q.topic) && !DGNL_TOAN_LV.includes(q.level)) && (!st.tt || mcqOnly() || (st.tt==='short'&&q.type!=='short') || isTT(q))); }
   function updAvail(){
     renderLv();
     const w=want(), pl=pool(); const have={mcq:0,tf:0,short:0}; pl.forEach(q=>{ if (st.lvMode==='so' || !(st.lv[q.type]||[]).length || st.lv[q.type].includes(q.level)) have[q.type]++; });
@@ -925,6 +937,7 @@ async function vSetup(){
   updAvail();
   $('#startBtn').onclick=()=>{
     const w=want(), pl=pool();
+    if (S.subj==='dgnl' && st.preset==='chuan'){ startBlueprint({...vactBlueprint(), src: st.src||'all'}); return; }
     if (!st.topics.length){ toast('Hãy chọn ít nhất 1 chủ đề'); return; }
     const items = buildItems(pl, w, S.setup.adaptive, lvSpec());
     if (!items.length){ toast('Không có câu hỏi phù hợp. Hãy chọn thêm chủ đề hoặc mức độ.'); return; }
@@ -993,6 +1006,7 @@ function mkItem(q){ return { q, perm: q.type==='mcq' ? shuffle([0,1,2,3]) : null
 /* ===================== Làm bài ===================== */
 function startQuiz(cfg, items){
   stopTimer();
+  if (!cfg.exam && isDgnlItems(items)) items=dgnlOrder(items);
   S.quiz = { cfg, items, ans:{}, start:Date.now(), endAt: cfg.minutes ? Date.now()+cfg.minutes*60000 : null, done:false };
   items.forEach((it,i)=>{ if (it.q.type==='tf') S.quiz.ans[i]=[null,null,null,null]; });
   vQuiz();
@@ -1002,10 +1016,11 @@ function partOf(t){ return t==='mcq'?'PHẦN I. Trắc nghiệm nhiều phương
 function vQuiz(){
   const Q=S.quiz, app=$('#app');
   $$('#nav button').forEach(b=>b.classList.remove('on'));
-  let h='', lastType=null;
+  let h='', lastType=null, lastSec=null, lastSub=null; const dg=isDgnlItems(Q.items);
   Q.items.forEach((it,i)=>{
     const q=it.q;
-    if (q.type!==lastType){ h+=`<div class="parttitle">${partOf(q.type)}</div>`; lastType=q.type; }
+    if (dg){ const [sk,st,sb]=dgnlSec(q.topic); if (sk!==lastSec){ h+=`<div class="parttitle">${st}</div>`; lastSec=sk; lastSub=null; } if (sb && sb!==lastSub){ h+=`<div class="ptitle" style="font-weight:700;margin:12px 0 8px;color:var(--pri)">${sb}</div>`; lastSub=sb; } }
+    else if (q.type!==lastType){ h+=`<div class="parttitle">${partOf(q.type)}</div>`; lastType=q.type; }
     if (q.passage && (!i || Q.items[i-1].q.gid!==q.gid)){ const nIn=Q.items.filter(x=>x.q.gid===q.gid).length; h+=`<div class="passage"><div class="ptitle">Đọc đoạn văn sau và trả lời ${nIn>1?`các câu từ ${i+1} đến ${i+nIn}`:`câu ${i+1}`}</div>${rich(q.passage)}</div>`; }
     h+=`<div class="q" id="q${i}"><div class="qhead"><span class="qnum">Câu ${i+1}.</span><span class="chip">${esc(topicLabel(q.topic))}</span><span class="chip">${LEVELS[q.level]||''}</span></div>
       <div class="stem">${rich(q.stem)}</div>${imgHtml(q,'q')}`;
@@ -1960,7 +1975,7 @@ const IRT_MU={NB:-1.2, TH:-0.4, VD:0.4, VDC:1.2}, IRT_SB=0.8, IRT_ST=2, IRT_REF=
 function vactBlueprint(){
   const L=(n,a)=>{ const out=[]; const lv=['NB','TH','VD','VDC']; a.forEach((k,i)=>{ for(let j=0;j<k;j++) out.push(lv[i]); }); return out.slice(0,n); };
   const plan=[['tv-tuvung',10,[3,4,2,1]],['tv-vanhoc',8,[3,3,2,0]],['tv-dochieu',12,[2,5,3,2]],['ta-ngonngu',15,[4,5,4,2]],['ta-dochieu',15,[2,6,5,2]],
-    ['toan-ds',12,[2,4,4,2]],['toan-hh',9,[2,3,3,1]],['toan-xs',9,[2,3,3,1]],['logic',6,[1,2,2,1]],['solieu',6,[1,2,2,1]],['kh-tunhien',12,[2,4,4,2]],['kh-xahoi',6,[1,2,2,1]]];
+    ['toan-ds',12,[0,2,7,3]],['toan-hh',9,[0,1,6,2]],['toan-xs',9,[0,1,6,2]],['logic',6,[1,2,2,1]],['solieu',6,[1,2,2,1]],['kh-tunhien',12,[2,4,4,2]],['kh-xahoi',6,[1,2,2,1]]];
   const slots=[]; plan.forEach(([k,n,a])=>L(n,a).forEach(lv=>slots.push({ no:String(slots.length+1), type:'mcq', topic:'dgnl12-'+k, level:lv })));
   return { id:'bp_vact', subject:'dgnl', src:'all', name:'Đề V-ACT ĐHQG-HCM (120 câu, 150 phút)', grade:12, minutes:150, note:'Cấu trúc từ 2025: TV 30 · TA 30 · Toán 30 · TDKH 30', slots };
 }
