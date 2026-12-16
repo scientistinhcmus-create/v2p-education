@@ -2095,7 +2095,8 @@ async function startExam(e){
   let qd; try{ qd=await withRetry(()=>S.db.doc('examq/'+e.id).get()); }catch(err){ toast(errMsg(err)); return; }
   if (!qd.exists){ toast('Không tải được đề'); return; }
   const qs=(qd.data().items||[]).map(q=>({...q, grade:q.grade||e.grade}));
-  const items=qs.map(q=>({ q, perm: q.type==='mcq' ? shuffle([0,1,2,3]) : null }));
+  // Mặc định giữ nguyên thứ tự A/B/C/D như đề gốc (học sinh giải trên giấy rồi nhập đáp án); chỉ đảo khi thầy/cô bật
+  const items=qs.map(q=>({ q, perm: q.type==='mcq' ? (e.shuffle ? shuffle([0,1,2,3]) : [0,1,2,3]) : null }));
   const key='v2p-exstart-'+e.id+'-'+S.uid; let st0=Date.now(); try{ const v=+localStorage.getItem(key); if (v) st0=v; else localStorage.setItem(key, st0); }catch(_){}
   let minutes=e.minutes||0; if (minutes){ const left=minutes*60000-(Date.now()-st0); if (left<=5000){ toast('Đã hết thời gian làm bài — bài được nộp với các câu đã làm.'); } minutes=Math.max(0.1, left/60000); }
   startQuiz({ grade:e.grade, subject:e.subject, topics:[...new Set(qs.map(q=>q.topic))], name:e.title, minutes, exam:e.id, examMeta:e }, items);
@@ -2149,11 +2150,12 @@ async function renderExamsTeacher(){
       <div class="row" style="gap:6px"><b style="font-size:16px">${esc(e.title)}</b><span class="chip">${esc(EXAM_KIND[e.kind]||'')}</span><span class="chip">${esc((SUBJECTS[e.subject]||{}).name||'')} ${e.grade||''}</span>${stt}</div>
       <div class="small muted mt">${e.n} câu · ${e.minutes?e.minutes+' phút':'không giới hạn'} · Lớp: ${e.classes&&e.classes.length?esc(e.classes.join(', ')):'tất cả'} · Mở ${fmtDT(e.openAt)} → hạn ${fmtDT(e.dueAt)} · ${e.allowLate?'cho nộp trễ':'không nhận bài trễ'} · đáp án: ${e.showAns==='due'?'hiện sau hạn nộp':'hiện ngay khi nộp'}</div>
       <div class="small mt">Giao cho ${nTarget(e)} học sinh</div></div>
-      <div class="row" style="gap:6px"><button class="btn sm" data-exres="${e.id}">Kết quả</button><button class="btn ghost sm" data-exedit="${e.id}">Sửa</button><button class="btn danger sm" data-exdel="${e.id}">Xóa</button></div></div></div>`; }).join('')
+      <div class="row" style="gap:6px"><button class="btn sm" data-exres="${e.id}">Kết quả</button><button class="btn ghost sm" data-exq="${e.id}">Đề & đáp án</button><button class="btn ghost sm" data-exedit="${e.id}">Sửa</button><button class="btn danger sm" data-exdel="${e.id}">Xóa</button></div></div></div>`; }).join('')
   :'<div class="card empty">Chưa có bài kiểm tra nào.</div>'}`;
   $('#exNew').onclick=()=>examEditor(null,{});
   $$('[data-exedit]').forEach(b=>b.onclick=()=>examEditor(EX.list.find(x=>x.id===b.dataset.exedit),{}));
   $$('[data-exres]').forEach(b=>b.onclick=()=>examResults(EX.list.find(x=>x.id===b.dataset.exres)));
+  $$('[data-exq]').forEach(b=>b.onclick=()=>examQEdit(EX.list.find(x=>x.id===b.dataset.exq)));
   $$('[data-exdel]').forEach(b=>b.onclick=async()=>{ const e=EX.list.find(x=>x.id===b.dataset.exdel);
     if(!await ask(`Xóa bài kiểm tra <b>${esc(e.title)}</b>? Đề, đáp án và toàn bộ bài nộp của học sinh cho bài này sẽ bị xóa vĩnh viễn (điểm đã lưu trong lịch sử làm bài của từng em vẫn còn).`,'Xóa bài kiểm tra')) return;
     try{ const ss=await S.db.collection('examsub').where('examId','==',e.id).get(); for (const d of ss.docs) await d.ref.delete();
@@ -2174,13 +2176,14 @@ async function examEditor(e, opts){
       <div><label class="f">Thời gian làm bài</label><select id="xMin">${[0,10,15,20,30,40,45,50,60,90,120,150].map(m=>`<option value="${m}" ${+e.minutes===m?'selected':''}>${m?m+' phút':'Không giới hạn'}</option>`).join('')}</select></div>
       <div><label class="f">Xem đáp án, lời giải</label><select id="xAns"><option value="submit" ${e.showAns!=='due'?'selected':''}>Ngay sau khi nộp</option><option value="due" ${e.showAns==='due'?'selected':''}>Sau hạn nộp (chỉ thấy điểm trước)</option></select></div></div>
     <label class="row mt" style="gap:6px;cursor:pointer"><input type="checkbox" id="xLate" ${e.allowLate?'checked':''}> Cho nộp sau hạn (ghi là nộp trễ)</label>
+    <label class="row mt" style="gap:6px;cursor:pointer"><input type="checkbox" id="xShuf" ${e.shuffle?'checked':''}> 🔀 Đảo thứ tự phương án A, B, C, D cho từng học sinh (chống chép bài). Bỏ trống = giữ đúng thứ tự như đề gốc</label>
     <label class="row mt" style="gap:6px;cursor:pointer"><input type="checkbox" id="xIrt" ${(e.irt || (isNew && e.subject==='dgnl'))?'checked':''}> 📐 Chấm điểm IRT thang 1200 (kiểu ĐGNL): học sinh chỉ thấy điểm sau khi thầy/cô bấm "Chấm IRT" và công bố</label>
     <label class="f mt">Giao cho lớp</label><div class="row" id="xCls" style="flex-wrap:wrap;gap:6px">${classes.length?classes.map(c=>`<label class="chip" style="cursor:pointer;padding:5px 10px"><input type="checkbox" value="${esc(c)}" ${(e.classes||[]).includes(c)?'checked':''}> ${esc(c)}</label>`).join(''):'<span class="small muted">Chưa có học sinh</span>'}</div>
     <div class="hint">Không chọn lớp nào = giao cho tất cả học sinh.</div>
     ${isNew?`<h3 class="mt">Câu hỏi của bài kiểm tra</h3>
     ${fromBank?`<div class="banner" style="background:var(--pri-soft);border-color:#d6d2ff;color:var(--ink)">Dùng <b>${fromBank.length}</b> câu đã chọn trong Ngân hàng câu hỏi (giữ nguyên thứ tự, mọi học sinh cùng đề).</div>`:`
     <div class="seg" id="xSrc"><button data-s="json" class="on">Dán JSON (đề thầy/cô soạn)</button><button data-s="bp">Theo cấu trúc đề</button></div>
-    <div id="xSrcBox" class="mt"></div>`}`:'<p class="hint mt">Không đổi được câu hỏi của bài đã tạo — muốn đổi đề hãy tạo bài mới.</p>'}
+    <div id="xSrcBox" class="mt"></div>`}`:`<div class="row mt" style="gap:8px;align-items:center"><button class="btn ghost" id="xQEdit">✏️ Sửa câu hỏi, đáp án (${e.n||0} câu)</button><span class="hint">Sửa xong, bài đã nộp được chấm lại theo đáp án mới.</span></div>`}
     <div class="small mt" id="xMsg"></div>
     <div class="row end mt"><button class="btn ghost" onclick="closeModal()">Hủy</button><button class="btn" id="xSave">${isNew?'Tạo và giao bài':'Lưu thay đổi'}</button></div>`, true);
   let src='json';
@@ -2190,8 +2193,9 @@ async function examEditor(e, opts){
   $$('#xSrc button').forEach(b=>b.onclick=()=>{ src=b.dataset.s; $$('#xSrc button').forEach(x=>x.classList.toggle('on',x===b)); srcBox(); });
   if ($('#xSubj')) $('#xSubj').onchange=()=>{ if(src==='bp') srcBox(); if ($('#xSubj').value==='dgnl'){ $('#xIrt').checked=true; $('#xGrade').value='12'; if (+$('#xMin').value<150) $('#xMin').value='150'; } };
   srcBox();
+  if ($('#xQEdit')) $('#xQEdit').onclick=()=>examQEdit(e);
   $('#xSave').onclick=async()=>{
-    const d={ title:$('#xTitle').value.trim(), kind:$('#xKind').value, subject:$('#xSubj').value, grade:+$('#xGrade').value, openAt:new Date($('#xOpen').value).getTime(), dueAt:new Date($('#xDue').value).getTime(), minutes:+$('#xMin').value, allowLate:$('#xLate').checked, irt:$('#xIrt').checked, showAns:$('#xAns').value, classes:$$('#xCls input:checked').map(i=>i.value), updatedAt:Date.now() };
+    const d={ title:$('#xTitle').value.trim(), kind:$('#xKind').value, subject:$('#xSubj').value, grade:+$('#xGrade').value, openAt:new Date($('#xOpen').value).getTime(), dueAt:new Date($('#xDue').value).getTime(), minutes:+$('#xMin').value, allowLate:$('#xLate').checked, shuffle:$('#xShuf').checked, irt:$('#xIrt').checked, showAns:$('#xAns').value, classes:$$('#xCls input:checked').map(i=>i.value), updatedAt:Date.now() };
     if (!d.title){ toast('Hãy đặt tên bài kiểm tra'); return; }
     if (!(d.openAt>0) || !(d.dueAt>0) || d.dueAt<=d.openAt){ toast('Hạn nộp phải sau thời điểm mở bài'); return; }
     const btn=$('#xSave'); btn.disabled=true; const msg=$('#xMsg');
@@ -2224,6 +2228,80 @@ async function examEditor(e, opts){
       go('kiem-tra',true);
     }catch(err){ toast(errMsg(err)); btn.disabled=false; msg.textContent=''; }
   };
+}
+/* ---- Sửa câu hỏi / đáp án của bài kiểm tra đã giao ---- */
+async function examQEdit(e){
+  if (!e) return;
+  openModal('<div class="empty"><span class="spin"></span> Đang tải đề…</div>');
+  let qs, keys, nSub=0;
+  try{ const [qd,kd,ss]=await Promise.all([S.db.doc('examq/'+e.id).get(), S.db.doc('examkey/'+e.id).get(), S.db.collection('examsub').where('examId','==',e.id).get()]);
+    qs=(qd.data()||{}).items||[]; keys=(kd.data()||{}).keys||[]; nSub=ss.size; }catch(err){ closeModal(); toast(errMsg(err)); return; }
+  const Q=qs.map((q,i)=>({...q, answer:(keys[i]||{}).answer, solution:(keys[i]||{}).solution||''}));
+  const orig=JSON.stringify(Q.map(q=>[q.answer]));
+  const changed=new Set(); let scroll=0;
+  const ansCtl=(q,i)=>{
+    if (q.type==='mcq') return `<select data-qa="${i}" style="width:auto">${[0,1,2,3].map(j=>`<option value="${j}" ${+q.answer===j?'selected':''}>Đáp án ${'ABCD'[j]}</option>`).join('')}</select>`;
+    if (q.type==='tf') return [0,1,2,3].map(j=>`<label class="small" style="white-space:nowrap">${'abcd'[j]}) <select data-qt="${i}" data-j="${j}" style="width:auto;padding:3px 6px">${['Đ','S'].map((t,k)=>`<option value="${k?0:1}" ${(!!(q.answer||[])[j])===!k?'selected':''}>${t}</option>`).join('')}</select></label>`).join(' ');
+    return `<input type="text" data-qs="${i}" value="${esc(q.answer??'')}" style="width:110px" placeholder="Đáp số">`;
+  };
+  const render=()=>{
+    const b=openModal(`<div class="row between"><h2 style="margin:0">Đề & đáp án – ${esc(e.title)}</h2><button class="btn ghost sm" id="qxClose">✕</button></div>
+      <p class="small muted">Chọn lại đáp án ngay ở từng câu, hoặc bấm <b>Sửa câu</b> để sửa đề, phương án, lời giải, hình vẽ. Thứ tự câu giữ nguyên.${nSub?` Đã có <b>${nSub}</b> bài nộp: khi lưu, các bài này được chấm lại theo đáp án mới.`:''}</p>
+      <div id="qxList" style="max-height:62vh;overflow:auto">${Q.map((q,i)=>`<div class="card mb" style="padding:10px 12px${changed.has(i)?';border-color:var(--pri)':''}">
+        <div class="row between" style="gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><b>Câu ${i+1}.</b> <span class="chip">${esc(TYPES[q.type]||q.type)}</span>${changed.has(i)?' <span class="chip pri">đã sửa</span>':''}
+          <div class="small mt">${richInline(snip(q.stem,220))}</div>
+          ${q.type==='mcq'?`<div class="small muted mt">${(q.options||[]).map((o,j)=>`<b>${'ABCD'[j]}.</b> ${richInline(snip(o,60))}`).join(' &nbsp; ')}</div>`:''}</div>
+          <button class="btn ghost sm" data-qe="${i}">Sửa câu</button></div>
+        <div class="row mt" style="gap:8px;flex-wrap:wrap;align-items:center">${ansCtl(q,i)}</div></div>`).join('')}</div>
+      <div class="row end mt"><span class="small" id="qxMsg"></span><button class="btn ghost" id="qxCancel">Hủy</button><button class="btn" id="qxSave">Lưu đề & đáp án</button></div>`, true);
+    const L=$('#qxList'); L.scrollTop=scroll;
+    $('#qxClose').onclick=$('#qxCancel').onclick=()=>closeModal();
+    $$('[data-qa]').forEach(x=>x.onchange=()=>{ Q[+x.dataset.qa].answer=+x.value; });
+    $$('[data-qt]').forEach(x=>x.onchange=()=>{ const q=Q[+x.dataset.qt]; const a=[...(q.answer||[false,false,false,false])]; a[+x.dataset.j]=x.value==='1'; q.answer=a; });
+    $$('[data-qs]').forEach(x=>x.oninput=()=>{ Q[+x.dataset.qs].answer=x.value.trim(); });
+    $$('[data-qe]').forEach(x=>x.onclick=async()=>{ scroll=L.scrollTop; const i=+x.dataset.qe; const q=JSON.parse(JSON.stringify(Q[i]));
+      if ((q.hasImg||q.hasSolImg) && !q.img && !q.solImg){ await loadImgs([q.id]); const c=S.imgCache[q.id]||{}; if(c.q) q.img=c.q; if(c.s) q.solImg=c.s; }
+      editorModal(q, null, { saveLabel:'Cập nhật câu này', onSave:(o)=>{ Q[i]={...Q[i], ...o, id:Q[i].id, _imgEdited:true}; changed.add(i); render(); }, onCancel:render }); });
+    $('#qxSave').onclick=()=>save();
+  };
+  const save=async()=>{
+    for (let i=0;i<Q.length;i++){ const err=validateQ(cleanQ({...Q[i]})); if (err){ $('#qxMsg').innerHTML=`<span style="color:var(--bad)">Câu ${i+1}: ${esc(err)}</span>`; return; } }
+    const btn=$('#qxSave'); btn.disabled=true; const msg=$('#qxMsg'); msg.innerHTML='<span class="spin"></span> Đang lưu…';
+    try{
+      const items=[], newKeys=[];
+      for (let i=0;i<Q.length;i++){ const raw=Q[i]; const c=cleanQ({...raw});
+        let id=raw.id;
+        if (changed.has(i) && !String(id).startsWith('ex_')) id=`ex_${e.id}_${i}_${Date.now().toString(36)}`; // câu lấy từ ngân hàng: tách thành bản riêng của bài, không sửa ngân hàng
+        const it={ id, type:c.type, topic:c.topic, level:c.level, grade:c.grade||raw.grade, subject:c.subject||raw.subject, stem:c.stem };
+        if (c.options) it.options=c.options; if (c.statements) it.statements=c.statements;
+        if (c.passage){ it.passage=c.passage; it.gid=raw.gid||c.gid; if (raw.gi!==undefined) it.gi=raw.gi; }
+        if (changed.has(i) && raw._imgEdited){
+          if (raw.img || raw.solImg){ await withRetry(()=>S.db.doc('bankimg/'+id).set({q:raw.img||null, s:raw.solImg||null})); S.imgCache[id]={q:raw.img||null, s:raw.solImg||null}; if (raw.img) it.hasImg=true; if (raw.solImg) it.hasSolImg=true; }
+          else if (String(raw.id).startsWith('ex_')){ try{ await S.db.doc('bankimg/'+id).delete(); }catch(_){} }
+        } else { if (raw.hasImg) it.hasImg=true; if (raw.hasSolImg) it.hasSolImg=true; }
+        items.push(it); newKeys.push({ answer:c.answer, solution:c.solution||'' });
+      }
+      await withRetry(()=>S.db.doc('examq/'+e.id).set({ items }));
+      await withRetry(()=>S.db.doc('examkey/'+e.id).set({ keys:newKeys }));
+      await withRetry(()=>S.db.doc('exams/'+e.id).update({ n:items.length, editedAt:Date.now() })); e.n=items.length;
+      const ansChanged = JSON.stringify(newKeys.map(k=>[k.answer]))!==orig;
+      let nRe=0;
+      if (nSub && (ansChanged || changed.size)){
+        const ss=await withRetry(()=>S.db.collection('examsub').where('examId','==',e.id).get());
+        for (const d of ss.docs){ const sub=d.data(); msg.innerHTML=`<span class="spin"></span> Đang chấm lại ${++nRe}/${ss.size}…`;
+          try{ const r=await examBuildAttempt(e, sub.uid); if (!r) continue;
+            if (!e.irt) await withRetry(()=>d.ref.update({ score10:r.score10, pts:r.pts, max:r.max }));
+            const as=await withRetry(()=>S.db.collection('students/'+sub.uid+'/attempts').where('examId','==',e.id).get());
+            for (const ad of as.docs){ const old=ad.data(); const its=r.items.map((x,k)=>({...x, perm:((old.items||[])[k]||{}).perm||null}));
+              await withRetry(()=>ad.ref.update({ items:its, pts:r.pts, max:r.max, score10:r.score10, parts:r.parts })); }
+          }catch(err){ console.warn('regrade', sub.uid, err); }
+        }
+      }
+      closeModal(); toast(`Đã lưu đề & đáp án${nRe?` · đã chấm lại ${nRe} bài nộp`:''}`);
+      if (S.view==='kiem-tra') vExams();
+    }catch(err){ msg.innerHTML=`<span style="color:var(--bad)">${esc(errMsg(err))}</span>`; btn.disabled=false; }
+  };
+  render();
 }
 async function examResults(e){
   const app=$('#app');
@@ -2847,6 +2925,7 @@ function editorModal(q, after, opts={}){
     return o; };
   let tm; const sync=()=>{ clearTimeout(tm); tm=setTimeout(()=>{ Object.assign(q, read()); const p=$('#ePrev'); if(!p) return; p.innerHTML=previewHtml(q,true); const d=p.querySelector('details'); if(d) d.open=true; typeset(p); },350); };
   fillTopics(); body(); sync();
+  if (opts.onCancel) b.querySelectorAll('[onclick="closeModal()"]').forEach(x=>{ x.removeAttribute('onclick'); x.onclick=()=>{ closeModal(); opts.onCancel(); }; });
   $('#eType').onchange=()=>{ const t=$('#eType').value; if(t==='tf'&&!Array.isArray(q.answer)) q.answer=[true,true,false,false]; if(t==='mcq'&&typeof q.answer!=='number') q.answer=0; if(t==='short'&&typeof q.answer!=='string') q.answer=''; q.type=t; body(); sync(); };
   $('#eGrade').onchange=()=>{ q.grade=+$('#eGrade').value; fillTopics(); sync(); };
   $('#eSubj').onchange=()=>{ q.subject=$('#eSubj').value; fillTopics(); sync(); };
@@ -2859,7 +2938,7 @@ function editorModal(q, after, opts={}){
   if ($('#eCrop')) $('#eCrop').onclick=()=>{ Object.assign(q, read()); closeModal(); opts.cropBtn(q); };
   $('#eSave').onclick=async()=>{
     const o=read(); const err=validateQ(cleanQ(o)); if(err){ $('#eErr').textContent=err; return; }
-    if (opts.onSave){ opts.onSave(o); closeModal(); return; }
+    if (opts.onSave){ closeModal(); opts.onSave(o); return; }
     $('#eSave').disabled=true; $('#eErr').textContent='';
     if (!o.id && !o._dupOk){ try{ const d=findDup({...o}, await allBank()); if(d){ $('#eErr').innerHTML=`${d.score>=DUP_EXACT?'Câu này đã có trong ngân hàng':'Có câu giống '+Math.round(d.score*100)+'% trong ngân hàng'}: "${esc(snip(d.q.stem,80))}". Bấm Lưu lần nữa nếu vẫn muốn thêm.`; q._dupOk=true; $('#eSave').disabled=false; return; } }catch(e){} }
     delete o._dupOk;
