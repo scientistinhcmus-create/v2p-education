@@ -1429,8 +1429,22 @@ function skHit(s, day){
   s.last=day; s.days.push(day); s.days=s.days.slice(-120); s.frz=s.frz.slice(-40);
   s.best=Math.max(s.best||0, s.cur);
   let earned=false; if (s.cur%7===0 && s.fz<SK_FZ_MAX){ s.fz++; earned=true; }
+  skMoUpd(s);
   return { cur:s.cur, used, lost, earned, ms: SK_MS.includes(s.cur)?s.cur:0, best:s.best };
 }
+// Tổng kết theo kì: chuỗi dài nhất TRONG kì (băng 🧊 nối chuỗi nhưng không tính là ngày học) và số ngày học
+function skPeriod(s, pre){
+  const days=[...new Set((s.days||[]).filter(d=>d.startsWith(pre)))].sort(), fz=new Set((s.frz||[]).filter(d=>d.startsWith(pre)));
+  let mx=0, run=0, prev=null;
+  days.forEach(d=>{ if (prev){ const g=skDiff(prev,d); let ok=g===1; if (!ok && g>1){ ok=true; for (let i=1;i<g;i++) if (!fz.has(skAdd(prev,i))){ ok=false; break; } } run = ok ? run+1 : 1; } else run=1; mx=Math.max(mx,run); prev=d; });
+  return [mx, days.length];
+}
+// s.mo = {'YYYY-MM':[chuỗi dài nhất, số ngày học]}, s.yr = {'YYYY': chuỗi dài nhất} – lưu mãi (days chỉ giữ 120 ngày gần nhất)
+function skMoUpd(s){ if (!s) return s; s.mo=s.mo||{}; s.yr=s.yr||{};
+  const ms=new Set((s.days||[]).map(d=>d.slice(0,7)));
+  ms.forEach(m=>{ const [a,b]=skPeriod(s,m), o=s.mo[m]||[0,0]; s.mo[m]=[Math.max(a,o[0]||0), Math.max(b,o[1]||0)]; });
+  new Set([...ms].map(m=>m.slice(0,4))).forEach(y=>{ const [a]=skPeriod(s,y); s.yr[y]=Math.max(a, +s.yr[y]||0); });
+  return s; }
 function skBuild(days){ const s={cur:0,best:0,last:'',fz:0,days:[],frz:[]}; [...new Set(days)].sort().forEach(d=>skHit(s,d)); return s; }
 function skEnsure(d){ if (!d.streak || !Array.isArray(d.streak.days)) d.streak=skBuild((d.recent||[]).map(r=>skDay(r.t||r[0])).filter(Boolean)); return d.streak; }
 // Trạng thái hiển thị (không ghi): chuỗi còn sống nếu hôm nay/hôm qua có học, hoặc số ngày lỡ ≤ số băng
@@ -1553,7 +1567,7 @@ function lbRecord(d){
   const st=skEnsure(d), wk=skWeek();
   const w = (d.lbw && d.lbw.wk===wk) ? d.lbw : { wk, q:0, b:0 };
   const m=skDay().slice(0,7), pm=skAdd(m+'-01',-1).slice(0,7), ss={};
-  Object.entries(d.streaks||{}).forEach(([sj,x])=>{ const days=x.days||[]; ss[sj]={ c:x.cur||0, b:x.best||0, l:x.last||'', f:x.fz||0, m, mn:days.filter(y=>y.startsWith(m)).length, pm, pmn:days.filter(y=>y.startsWith(pm)).length }; });
+  Object.entries(d.streaks||{}).forEach(([sj,x])=>{ const days=x.days||[]; skMoUpd(x); ss[sj]={ c:x.cur||0, b:x.best||0, l:x.last||'', f:x.fz||0, m, mn:days.filter(y=>y.startsWith(m)).length, pm, pmn:days.filter(y=>y.startsWith(pm)).length, mo:x.mo, yr:x.yr }; });
   return { name:d.name||'', cls:d.className||'', gr:skGrade(d.className), cur:st.cur||0, best:st.best||0, last:st.last||'', fz:st.fz||0, wk:w.wk, wq:w.q||0, wb:w.b||0, ss, at:Date.now() };
 }
 function lbCount(d, att){ const wk=skWeek(skDay(att.at)); if (!d.lbw || d.lbw.wk!==wk) d.lbw={wk,q:0,b:0}; d.lbw.q+=(att.items||[]).length; d.lbw.b++; }
@@ -1570,7 +1584,7 @@ async function vBoard(){
       const ss=await withRetry(()=>S.db.collection('students').limit(1000).get()); let k=0;
       const tot=ss.docs.length; let i=0;
       for (const d of ss.docs){ i++; const st=JSON.parse(JSON.stringify(d.data())); if (st.role==='teacher' || (st.status||'active')!=='active' || !st.name) continue;
-        const h=have[d.id]; if (h && h.ss && (h.at||0)>=(st.updatedAt||0)) continue;
+        const h=have[d.id]; if (h && h.ss && (h.at||0)>=(st.updatedAt||0) && (!Object.keys(h.ss).length || Object.values(h.ss).some(x=>x.mo))) continue;
         if (!st.streaks){ const b=$('#lbBox'); if (b) b.innerHTML=`<div class="empty"><span class="spin"></span> Đang tính chuỗi theo môn cho học sinh (${i}/${tot})… chỉ làm 1 lần.</div>`;
           try{ st.streaks = st.n ? skBuildSubj(await skAttempts(d.id)) : {}; await S.db.doc('students/'+d.id).update({streaks:st.streaks}); }catch(e){ st.streaks=st.streaks||{}; } }
         const rec=lbRecord(st); try{ await S.db.doc('board/'+d.id).set(rec); have[d.id]={...rec, id:d.id}; k++; }catch(e){ break; } }
@@ -1587,6 +1601,7 @@ function lbRender(){
   const box=$('#lbBox'); if (!box) return;
   const myCls=(S.me&&S.me.className)||'', myGr=skGrade(myCls), wk=skWeek();
   if (!LB.sj || !SUBJECTS[LB.sj]) LB.sj=S.subj;
+  if (LB.tab==='award') return lbAward(box);
   const mk=lbMonthKey(LB.mon), mLabel=`${+mk.slice(5)}/${mk.slice(0,4)}`;
   const all=LB.list.filter(x=>x.name).map(x=>({...x, gr:x.gr||skGrade(x.cls)}));
   const grades=[...new Set(all.map(x=>x.gr).filter(Boolean))].sort();
@@ -1619,7 +1634,7 @@ function lbRender(){
     return lines.map(l=>l.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n'); };
   box.innerHTML=`<div class="row mb" style="gap:8px;flex-wrap:wrap">
       <div class="seg" id="lbSj">${Object.keys(SUBJECTS).map(sj=>`<button data-lbsj="${sj}" class="${LB.sj===sj?'on':''}">${esc(skSubjName(sj))}</button>`).join('')}</div>
-      <div class="seg"><button data-lbt="streak" class="${LB.tab==='streak'?'on':''}">🔥 Chuỗi</button><button data-lbt="month" class="${LB.tab==='month'?'on':''}">📅 Tháng</button><button data-lbt="week" class="${LB.tab==='week'?'on':''}">📚 Tuần (mọi môn)</button></div>
+      <div class="seg"><button data-lbt="streak" class="${LB.tab==='streak'?'on':''}">🔥 Chuỗi</button><button data-lbt="month" class="${LB.tab==='month'?'on':''}">📅 Tháng</button><button data-lbt="week" class="${LB.tab==='week'?'on':''}">📚 Tuần (mọi môn)</button><button data-lbt="award" class="${LB.tab==='award'?'on':''}">🏅 Tháng/Năm</button></div>
       <button class="btn ghost sm" id="lbReload" style="margin-left:auto">↻</button></div>
     <div class="row mb" style="gap:8px;flex-wrap:wrap">
       ${S.isTeacher ? `<select id="lbGr" style="width:auto"><option value="0">Mọi khối</option>${grades.map(g=>`<option value="${g}" ${g===LB.gr?'selected':''}>Khối ${g}</option>`).join('')}</select>
@@ -1643,6 +1658,61 @@ function lbRender(){
   const g=$('#lbGr'); if (g) g.onchange=e=>{ LB.gr=+e.target.value; LB.cls=''; lbRender(); };
   const sel=$('#lbCls'); if (sel) sel.onchange=e=>{ LB.cls=e.target.value; lbRender(); };
   const c=$('#lbCsv'); if (c) c.onclick=async()=>{ const t=csv(); try{ await navigator.clipboard.writeText(t); toast('Đã sao chép bảng — dán vào Google Sheet/Excel'); }catch(e){ openModal(`<h3>Sao chép đoạn sau</h3><textarea style="min-height:200px;font-family:monospace;font-size:12px">${esc(t)}</textarea><div class="row end mt"><button class="btn" onclick="closeModal()">Đóng</button></div>`); } };
+  $('#lbReload').onclick=()=>vBoard();
+}
+
+// 🏅 Tháng/Năm: chuỗi dài nhất trong tháng hoặc năm, theo môn, chia theo khối; tô 5 bạn cao nhất / thấp nhất mỗi khối
+function lbAwardVal(x, sj){ const s=(x.ss||{})[sj]; if (!s) return null; const mo=s.mo||{}, pk=LB.pk;
+  if (LB.per==='y'){ const ms=Object.keys(mo).filter(k=>k.startsWith(pk)); return { mx: Math.max(+(s.yr||{})[pk]||0, ...ms.map(k=>mo[k][0]||0), 0), nd: ms.reduce((t,k)=>t+(mo[k][1]||0),0) }; }
+  const v=mo[pk]||[0,0]; return { mx:v[0]||0, nd:v[1]||0 }; }
+function lbAward(box){
+  const sj=LB.sj, cur=skDay().slice(0,7);
+  LB.per=LB.per||'m';
+  const all=LB.list.filter(x=>x.name).map(x=>({...x, gr:x.gr||skGrade(x.cls)}));
+  const keys=new Set([cur]); all.forEach(x=>Object.keys(((x.ss||{})[sj]||{}).mo||{}).forEach(k=>keys.add(k)));
+  const months=[...keys].sort().reverse(), years=[...new Set(months.map(m=>m.slice(0,4)))].sort().reverse();
+  if (!LB.pk || (LB.per==='m' ? !months.includes(LB.pk) : !years.includes(LB.pk))) LB.pk = LB.per==='m' ? cur : cur.slice(0,4);
+  const pLabel = LB.per==='m' ? `tháng ${+LB.pk.slice(5)}/${LB.pk.slice(0,4)}` : `năm ${LB.pk}`;
+  const myCls=(S.me&&S.me.className)||'', myGr=skGrade(myCls);
+  const grades=[...new Set(all.map(x=>x.gr).filter(Boolean))].sort((a,b)=>a-b);
+  let pool=all.filter(x=>(x.ss||{})[sj]);
+  if (S.isTeacher){ if (LB.cls) pool=pool.filter(x=>x.cls===LB.cls); else if (LB.gr) pool=pool.filter(x=>x.gr===LB.gr); }
+  else { if (LB.scope==='cls' && myCls) pool=pool.filter(x=>x.cls===myCls); else if (LB.scope!=='all' && myGr) pool=pool.filter(x=>x.gr===myGr); }
+  const groups = S.isTeacher && !LB.gr && !LB.cls ? grades.map(g=>[`Khối ${g}`, pool.filter(x=>x.gr===g)]).concat(pool.some(x=>!x.gr)?[['Chưa rõ khối', pool.filter(x=>!x.gr)]]:[]) : [[LB.cls?`Lớp ${LB.cls}`:LB.gr?`Khối ${LB.gr}`:S.isTeacher?'Toàn trung tâm':(LB.scope==='cls'&&myCls?`Lớp ${myCls}`:LB.scope!=='all'&&myGr?`Khối ${myGr}`:'Toàn trung tâm'), pool]];
+  const key=r=>r.mx*1000+r.nd, medal=['🥇','🥈','🥉'], csvRows=[];
+  const sec=(title, list)=>{
+    const rows=list.map(x=>({...x, ...lbAwardVal(x, sj)})).sort((a,b)=>key(b)-key(a) || String(a.name).localeCompare(b.name,'vi'));
+    let rk=0, prev=null; rows.forEach((r,i)=>{ const k=key(r); if (k!==prev){ rk=i+1; prev=k; } r.rank=rk; });
+    const N=rows.length;
+    if (N>=6){ const kTop=key(rows[4]), kBot=key(rows[N-5]); rows.forEach(r=>{ const k=key(r); r.top = k>=kTop && k>0; r.bot = !r.top && k<=kBot; }); }
+    rows.forEach(r=>csvRows.push([title, r.rank, r.name, r.cls, skSubjName(sj), pLabel, r.mx, r.nd, r.top?'Top 5 cao nhất':r.bot?'5 thấp nhất':'']));
+    const nT=rows.filter(r=>r.top).length, nB=rows.filter(r=>r.bot).length;
+    return `<div class="card mb" style="padding:12px 14px"><div class="row between" style="margin-bottom:8px"><h3 style="margin:0">${esc(title)} <span class="small muted">· ${N} bạn</span></h3><span>${nT?`<span class="lbtag top">🎁 Top ${nT}</span> `:''}${nB?`<span class="lbtag bot">⚠️ ${nB} thấp nhất</span>`:''}</span></div>
+      ${N?`<div class="lb">${rows.map(r=>`<div class="r ${r.id===S.uid?'me':''} ${r.top?'top':''} ${r.bot?'bot':''}"><div class="rk">${r.rank<=3&&r.mx>0?medal[r.rank-1]:r.rank}</div><div class="nm"><b>${esc(r.name)}${r.id===S.uid?' (em)':''}</b><span class="small muted">${esc(r.cls)} · ${r.nd} ngày học trong ${LB.per==='m'?'tháng':'năm'}</span></div><div class="sc">${r.top?'🎁 ':r.bot?'⚠️ ':''}🔥 ${r.mx}</div></div>`).join('')}</div>`:'<div class="empty small">Chưa có học sinh.</div>'}
+      ${N && N<6?'<p class="small muted" style="margin:6px 0 0">Cần từ 6 bạn trở lên mới tô Top 5 / 5 thấp nhất.</p>':''}</div>`; };
+  const body=groups.map(([t,l])=>sec(t,l)).join('');
+  box.innerHTML=`<div class="row mb" style="gap:8px;flex-wrap:wrap">
+      <div class="seg" id="lbSj">${Object.keys(SUBJECTS).map(s=>`<button data-lbsj="${s}" class="${LB.sj===s?'on':''}">${esc(skSubjName(s))}</button>`).join('')}</div>
+      <div class="seg"><button data-lbt="streak">🔥 Chuỗi</button><button data-lbt="month">📅 Tháng</button><button data-lbt="week">📚 Tuần (mọi môn)</button><button data-lbt="award" class="on">🏅 Tháng/Năm</button></div>
+      <button class="btn ghost sm" id="lbReload" style="margin-left:auto">↻</button></div>
+    <div class="row mb" style="gap:8px;flex-wrap:wrap">
+      <div class="seg"><button data-lbp="m" class="${LB.per==='m'?'on':''}">Theo tháng</button><button data-lbp="y" class="${LB.per==='y'?'on':''}">Theo năm</button></div>
+      <select id="lbPk" style="width:auto">${(LB.per==='m'?months:years).map(k=>`<option value="${k}" ${k===LB.pk?'selected':''}>${LB.per==='m'?`Tháng ${+k.slice(5)}/${k.slice(0,4)}`:`Năm ${k}`}</option>`).join('')}</select>
+      ${S.isTeacher ? `<select id="lbGr" style="width:auto"><option value="0">Từng khối</option>${grades.map(g=>`<option value="${g}" ${g===LB.gr?'selected':''}>Khối ${g}</option>`).join('')}</select>
+          <select id="lbCls" style="width:auto"><option value="">Mọi lớp</option>${[...new Set(all.filter(x=>!LB.gr||x.gr===LB.gr).map(x=>x.cls).filter(Boolean))].sort().map(c=>`<option ${c===LB.cls?'selected':''}>${esc(c)}</option>`).join('')}</select>
+          <button class="btn ghost sm" id="lbCsv">📋 Sao chép CSV</button>`
+        : `<div class="seg">${myCls?`<button data-lbs="cls" class="${LB.scope==='cls'?'on':''}">Lớp ${esc(myCls)}</button>`:''}${myGr?`<button data-lbs="gr" class="${LB.scope==='gr'?'on':''}">Khối ${myGr}</button>`:''}<button data-lbs="all" class="${LB.scope==='all'?'on':''}">Toàn trung tâm</button></div>`}</div>
+    <p class="small muted" style="margin-top:-4px">Xếp theo <b>chuỗi ngày học liên tiếp dài nhất</b> môn <b>${esc(skSubjName(sj))}</b> trong ${pLabel} (chỉ tính các ngày nằm trong kì; ngày dùng băng 🧊 nối chuỗi nhưng không cộng). Bằng nhau thì bạn có nhiều ngày học hơn đứng trên. Chỉ gồm học sinh đã từng học môn này.</p>
+    ${body || '<div class="card empty">Chưa có học sinh nào.</div>'}`;
+  $$('[data-lbt]').forEach(b=>b.onclick=()=>{ LB.tab=b.dataset.lbt; lbRender(); });
+  $$('[data-lbsj]').forEach(b=>b.onclick=()=>{ LB.sj=b.dataset.lbsj; lbRender(); });
+  $$('[data-lbs]').forEach(b=>b.onclick=()=>{ LB.scope=b.dataset.lbs; lbRender(); });
+  $$('[data-lbp]').forEach(b=>b.onclick=()=>{ LB.per=b.dataset.lbp; LB.pk=''; lbRender(); });
+  const pk=$('#lbPk'); if (pk) pk.onchange=e=>{ LB.pk=e.target.value; lbRender(); };
+  const g=$('#lbGr'); if (g) g.onchange=e=>{ LB.gr=+e.target.value; LB.cls=''; lbRender(); };
+  const sel=$('#lbCls'); if (sel) sel.onchange=e=>{ LB.cls=e.target.value; lbRender(); };
+  const c=$('#lbCsv'); if (c) c.onclick=async()=>{ const t=[['Nhóm','Hạng','Họ tên','Lớp','Môn','Kì','Chuỗi dài nhất','Số ngày học','Ghi chú'], ...csvRows].map(l=>l.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+    try{ await navigator.clipboard.writeText(t); toast('Đã sao chép bảng — dán vào Google Sheet/Excel'); }catch(e){ openModal(`<h3>Sao chép đoạn sau</h3><textarea style="min-height:200px;font-family:monospace;font-size:12px">${esc(t)}</textarea><div class="row end mt"><button class="btn" onclick="closeModal()">Đóng</button></div>`); } };
   $('#lbReload').onclick=()=>vBoard();
 }
 
